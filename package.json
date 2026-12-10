@@ -1,0 +1,43 @@
+{
+  "name": "mosspuff",
+  "version": "1.0.0",
+  "description": "KimPet (老金桌宠) — Minimalist full-duplex voice & vision AI fluff-ball desktop pet supporting multiple realtime APIs and custom Base URLs.",
+  "main": "dist-electron/main.js",
+  "author": "Kim (老金) <https://github.com/KimYx0207>",
+  "homepage": "https://aiking.dev/",
+  "keywords": [
+    "desktop-pet",
+    "ai-companion",
+    "electron",
+    "realtime-voice",
+    "moss-live",
+    "openai-realtime"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && tsc -p tsconfig.electron.json && electron . --dev\"",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build",
+    "build": "tsc --noEmit && npm run build:electron && npm run build:renderer",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  }
+}
