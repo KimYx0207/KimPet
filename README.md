@@ -195,6 +195,14 @@ npm start           # 构建并直接启动桌面端
 
 ---
 
+## 致谢与灵感来源
+
+- **[GrinZero/super-looi](https://github.com/GrinZero/super-looi)**（GPL-3.0）：极简自发光几何表情的视觉设计理念受其启发。本项目（KimPet）的全部 Electron / React / Canvas 2D 渲染代码、卡通毛球形象与 30 套表情配方均为从零独立编写实现，未复制或复用其源代码及图片资源。
+- **[MOSS-Live 1.1](https://platform.moss.cn/docs/models/moss-live-1.1)**：感谢官方公开的全双工实时音视频协议文档支持。
+- 感谢 **Electron**、**React**、**TypeScript**、**Vite**、**Lucide** 等优秀开源项目与社区贡献者。
+
+---
+
 ## 贡献与开源协议
 
 - 欢迎提交 Issue 反馈问题，或通过 Pull Request 贡献新形象、新表情与更多实时语音协议适配。

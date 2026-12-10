@@ -209,7 +209,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
         isVisionActive: visionOn,
       } = propsRef.current;
 
-      const recipe = EXPRESSION_RECIPES[curExp] ?? EXPRESSION_RECIPES.neutral;
+      const recipe = EXPRESSION_RECIPES[curExp] ?? EXPRESSION_RECIPES.idle;
       const a = animRef.current;
       const t = now * 0.001;
 
@@ -230,12 +230,12 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
       const targetScaleX =
         1 +
         Math.sin(t * 2.2) * 0.016 +
-        (curExp === 'speaking' ? a.smoothAudio * 0.075 : 0) +
+        (curExp === 'talk' ? a.smoothAudio * 0.075 : 0) +
         a.curBristle * 0.035;
       const targetScaleY =
         1 -
         Math.sin(t * 2.2) * 0.016 +
-        (curExp === 'speaking' ? a.smoothAudio * 0.06 : 0) +
+        (curExp === 'talk' ? a.smoothAudio * 0.06 : 0) +
         a.curBristle * 0.035;
 
       a.velX = (a.velX + (targetScaleX - a.squashX) * 0.16) * 0.74;
@@ -246,11 +246,11 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
       a.tiltVel = (a.tiltVel + (a.curHeadTilt - a.tilt) * 0.14) * 0.76;
       a.tilt += a.tiltVel;
 
-      const visionScan = curExp === 'watching' ? Math.sin(t * 2.0) * 0.55 : 0;
+      const visionScan = curExp === 'screen_watch' ? Math.sin(t * 2.0) * 0.55 : 0;
       const desiredX =
         recipe.lookBiasX !== undefined
           ? recipe.lookBiasX
-          : curExp === 'watching'
+          : curExp === 'screen_watch'
             ? visionScan
             : a.targetLookX * 0.7;
       const desiredY =
@@ -273,7 +273,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
 
       const cx = CANVAS_W / 2;
       const floatY =
-        curExp === 'sleeping'
+        curExp === 'nap'
           ? Math.sin(t * 1.1) * 2 + 5
           : Math.sin(t * 2.3) * 4.2 - a.smoothAudio * 5.5;
       const cy = 144 + floatY;
@@ -305,7 +305,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
 
       // 2a. Back accessories (wings & devil tail)
       const wingFlap =
-        Math.sin(t * (curExp === 'speaking' || curExp === 'happy_squint' ? 8.5 : 3.6)) *
+        Math.sin(t * (curExp === 'talk' || curExp === 'beam' ? 8.5 : 3.6)) *
         (0.14 + a.smoothAudio * 0.18);
 
       if (isDevil) {
@@ -338,14 +338,14 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
         drawAngelHalo(ctx, t);
       }
 
-      // 2d. Super-LOOI 5-channel luminous face (auto-adapted for dark devil vs snowy angel)
+      // 2d. 5-channel luminous cartoon face (auto-adapted for dark devil vs snowy angel)
       const baseEyeColor = isAngel
         ? '#1F293B'
         : recipe.eyeTint || curTheme.eyeColor;
       const maskColor = isAngel ? '#F9FBFF' : furMain;
       const showPulseRings =
         recipe.glyph === 'pulse_rings' ||
-        (conn === 'connected' && (userTalk || curExp === 'speaking'));
+        (conn === 'connected' && (userTalk || curExp === 'talk'));
 
       drawLuminousFace(ctx, {
         theme: curTheme,
@@ -764,7 +764,7 @@ function drawCartoonBody(
   ctx.restore();
 }
 
-// ---------------- Super-LOOI Inspired 5-Channel Luminous Face ----------------
+// ---------------- 5-Channel Luminous Cartoon Face ----------------
 
 interface FaceDrawParams {
   theme: PetTheme;

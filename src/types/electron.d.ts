@@ -1,39 +1,39 @@
 export type PetExpression =
-  // Core & Voice (8)
-  | 'neutral'
-  | 'listening'
-  | 'thinking'
-  | 'speaking'
-  | 'curious'
-  | 'sleeping'
-  | 'wake_spark'
-  | 'interrupted'
-  // Joy & Affection (7)
-  | 'happy_squint'
-  | 'laughing'
-  | 'wink'
-  | 'love_eyes'
-  | 'shy_blush'
-  | 'starry_eyed'
-  | 'smug_proud'
-  // Moods & Dramatic (8)
-  | 'pouty'
-  | 'sad_droop'
-  | 'teary_cry'
-  | 'angry_glare'
-  | 'speechless'
-  | 'side_eye'
-  | 'shocked'
-  | 'dizzy_spiral'
-  // Daily & Vision (4)
-  | 'watching'
-  | 'aha_eureka'
-  | 'sleepy_drowsy'
-  | 'mischievous'
-  // Agent & Status (3)
-  | 'coding_terminal'
-  | 'task_verified'
-  | 'task_warning';
+  // Voice interaction (8)
+  | 'idle'
+  | 'listen'
+  | 'ponder'
+  | 'talk'
+  | 'wonder'
+  | 'nap'
+  | 'awake'
+  | 'barge_in'
+  // Cheer & affection (7)
+  | 'beam'
+  | 'giggle'
+  | 'blink_wink'
+  | 'adore'
+  | 'blush'
+  | 'sparkle'
+  | 'smirk'
+  // Reactions (8)
+  | 'sulk'
+  | 'down'
+  | 'sob'
+  | 'grumpy'
+  | 'blank'
+  | 'peek_side'
+  | 'startled'
+  | 'dizzy'
+  // Desktop daily (4)
+  | 'screen_watch'
+  | 'idea'
+  | 'doze'
+  | 'tease'
+  // Status feedback (3)
+  | 'working'
+  | 'done_ok'
+  | 'alert';
 
 export type ConnectionState =
   | 'disconnected'

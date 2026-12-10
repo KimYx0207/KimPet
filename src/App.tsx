@@ -65,18 +65,18 @@ function getInitialModeOverride(): CharacterMode | null {
 }
 
 const QUICK_EXPRESSIONS: PetExpression[] = [
-  'neutral',
-  'happy_squint',
-  'listening',
-  'curious',
-  'wink',
-  'love_eyes',
-  'starry_eyed',
-  'shy_blush',
-  'angry_glare',
-  'side_eye',
-  'shocked',
-  'sleeping',
+  'idle',
+  'beam',
+  'listen',
+  'wonder',
+  'blink_wink',
+  'adore',
+  'sparkle',
+  'blush',
+  'grumpy',
+  'peek_side',
+  'startled',
+  'nap',
 ];
 
 function getInitialPreviewExpression(): PetExpression | null {
@@ -161,7 +161,7 @@ export const App: React.FC = () => {
       setPreviewExpression(expr);
     });
     const unsubWake = window.mosspuff.onSecondInstanceWake(() => {
-      flashExpression('happy_squint', 1800);
+      flashExpression('beam', 1800);
       showToast('我已经在桌面上等你啦', 2200);
     });
 
@@ -180,7 +180,7 @@ export const App: React.FC = () => {
         setConnectionState(st);
         window.mosspuff?.reportConnectionStatus({ state: st, detail });
         if (st === 'connected') {
-          flashExpression('wake_spark', 1500);
+          flashExpression('awake', 1500);
         }
         if (detail) {
           showToast(detail, st === 'error' ? 5000 : 2200);
@@ -198,7 +198,7 @@ export const App: React.FC = () => {
       onMicLevel: (lvl) => window.mosspuff?.reportMicLevel(lvl),
       onUserSpeechChange: (speaking) => setIsUserSpeaking(speaking),
       onAssistantSpeakingChange: (speaking) => setIsAssistantSpeaking(speaking),
-      onInterrupted: () => flashExpression('interrupted', 1400),
+      onInterrupted: () => flashExpression('barge_in', 1400),
       onToolActivity: (active) => setIsToolActive(active),
       onModelExpression: (exp) => flashExpression(exp, 4500),
       onVideoStateChange: (source, active) => {
@@ -206,7 +206,7 @@ export const App: React.FC = () => {
         if (source === 'screen') setScreenOn(active);
       },
       onError: (msg) => {
-        flashExpression('task_warning', 2200);
+        flashExpression('alert', 2200);
         window.mosspuff?.reportConnectionStatus({ state: 'error', detail: msg });
         showToast(msg, 5200);
       },
@@ -241,7 +241,7 @@ export const App: React.FC = () => {
           return;
         }
         setConnectionState('connecting');
-        flashExpression('wake_spark', 1800);
+        flashExpression('awake', 1800);
         window.mosspuff?.reportConnectionStatus({ state: 'connecting', detail: '正在连接…' });
         showToast('正在唤醒毛球…', 2200);
         void client.connect(latest).catch((err) => {
@@ -302,13 +302,13 @@ export const App: React.FC = () => {
     }
     // Optimistic connect
     setConnectionState('connecting');
-    flashExpression('wake_spark', 1800);
+    flashExpression('awake', 1800);
     showToast('正在唤醒毛球…', 2200);
     try {
       await client.connect(config);
     } catch (err) {
       setConnectionState('disconnected');
-      flashExpression('task_warning', 2000);
+      flashExpression('alert', 2000);
       showToast(`连接失败: ${err instanceof Error ? err.message : String(err)}`, 4500);
     }
   };
@@ -324,7 +324,7 @@ export const App: React.FC = () => {
     const target = !cameraOn;
     setCameraOn(target);
     if (target) {
-      flashExpression('watching', 1800);
+      flashExpression('screen_watch', 1800);
       showToast('正在开启摄像头…', 1600);
     } else {
       showToast('摄像头已关闭', 1400);
@@ -341,7 +341,7 @@ export const App: React.FC = () => {
     const target = !screenOn;
     setScreenOn(target);
     if (target) {
-      flashExpression('watching', 1800);
+      flashExpression('screen_watch', 1800);
       showToast('正在共享屏幕…', 1600);
     } else {
       showToast('屏幕共享已关闭', 1400);
@@ -357,12 +357,12 @@ export const App: React.FC = () => {
   const activeExpression: PetExpression = useMemo(() => {
     if (previewExpression) return previewExpression;
     if (transientExpr) return transientExpr;
-    if (connectionState === 'paused') return 'sleeping';
-    if (isToolActive) return 'coding_terminal';
-    if (isAssistantSpeaking) return 'speaking';
-    if (isUserSpeaking) return 'listening';
-    if (cameraOn || screenOn) return 'watching';
-    return 'neutral';
+    if (connectionState === 'paused') return 'nap';
+    if (isToolActive) return 'working';
+    if (isAssistantSpeaking) return 'talk';
+    if (isUserSpeaking) return 'listen';
+    if (cameraOn || screenOn) return 'screen_watch';
+    return 'idle';
   }, [
     previewExpression,
     transientExpr,
@@ -446,10 +446,10 @@ export const App: React.FC = () => {
           isUserSpeaking={isUserSpeaking}
           isVisionActive={cameraOn || screenOn}
           onPetClick={() => {
-            flashExpression('happy_squint', 1500);
+            flashExpression('beam', 1500);
           }}
           onPetDizzy={() => {
-            flashExpression('dizzy_spiral', 2400);
+            flashExpression('dizzy', 2400);
             showToast('呜哇——被戳晕啦 @_@', 2000);
           }}
           onWheelScale={(delta) => {

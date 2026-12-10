@@ -44,7 +44,7 @@ export type FaceGlyph =
   | 'warn'
   | 'code';
 
-export type ExpressionGroup = 'core' | 'joy' | 'mood' | 'daily' | 'agent';
+export type ExpressionGroup = 'voice' | 'cheer' | 'react' | 'daily' | 'status';
 
 export interface ExpressionRecipe {
   id: PetExpression;
@@ -64,24 +64,24 @@ export interface ExpressionRecipe {
   lookBiasY?: number;
   headTilt?: number;
   furBristle?: number; // 0 = relaxed, 1 = puffed/shocked
-  eyeTint?: string; // optional override color (semantic low-saturation)
+  eyeTint?: string; // optional override color
   glyph?: FaceGlyph;
 }
 
 export const EXPRESSION_GROUPS: Array<{ id: ExpressionGroup; label: string }> = [
-  { id: 'core', label: '核心语音' },
-  { id: 'joy', label: '喜悦亲密' },
-  { id: 'mood', label: '情绪反应' },
-  { id: 'daily', label: '日常视觉' },
-  { id: 'agent', label: '状态工具' },
+  { id: 'voice', label: '语音交互' },
+  { id: 'cheer', label: '开心互动' },
+  { id: 'react', label: '小情绪' },
+  { id: 'daily', label: '桌面日常' },
+  { id: 'status', label: '状态反馈' },
 ];
 
 export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
-  // ---- Core & Voice ----
-  neutral: {
-    id: 'neutral',
-    label: '陪伴待机',
-    group: 'core',
+  // ---- Voice Interaction ----
+  idle: {
+    id: 'idle',
+    label: '日常待机',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     showBrows: true,
@@ -89,10 +89,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     browTilt: 0,
     mouth: 'smile',
   },
-  listening: {
-    id: 'listening',
-    label: '专注聆听',
-    group: 'core',
+  listen: {
+    id: 'listen',
+    label: '认真听着',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 1.07,
@@ -102,10 +102,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'dot',
     glyph: 'pulse_rings',
   },
-  thinking: {
-    id: 'thinking',
-    label: '凝神思考',
-    group: 'core',
+  ponder: {
+    id: 'ponder',
+    label: '琢磨一下',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 0.94,
@@ -120,10 +120,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'dots3',
     eyeTint: '#F2E5C6',
   },
-  speaking: {
-    id: 'speaking',
-    label: '温和回应',
-    group: 'core',
+  talk: {
+    id: 'talk',
+    label: '正在说话',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 1.03,
@@ -133,10 +133,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'open_smile',
     glyph: 'pulse_rings',
   },
-  curious: {
-    id: 'curious',
-    label: '歪头好奇',
-    group: 'core',
+  wonder: {
+    id: 'wonder',
+    label: '好奇探头',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 1.14,
@@ -148,10 +148,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'open_o',
     glyph: 'question',
   },
-  sleeping: {
-    id: 'sleeping',
-    label: '静谧休眠',
-    group: 'core',
+  nap: {
+    id: 'nap',
+    label: '乖乖午睡',
+    group: 'voice',
     leftEye: 'crescent_down',
     rightEye: 'crescent_down',
     showBrows: false,
@@ -159,10 +159,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     glyph: 'zzz',
     eyeTint: '#D8D2C5',
   },
-  wake_spark: {
-    id: 'wake_spark',
-    label: '唤醒亮眸',
-    group: 'core',
+  awake: {
+    id: 'awake',
+    label: '元气醒来',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 1.14,
@@ -173,10 +173,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     furBristle: 0.25,
     glyph: 'spark',
   },
-  interrupted: {
-    id: 'interrupted',
-    label: '打断收声',
-    group: 'core',
+  barge_in: {
+    id: 'barge_in',
+    label: '被你打断',
+    group: 'voice',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 1.12,
@@ -188,21 +188,21 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     glyph: 'bang',
   },
 
-  // ---- Joy & Affection ----
-  happy_squint: {
-    id: 'happy_squint',
-    label: '弯眼开心',
-    group: 'joy',
+  // ---- Cheer & Affection ----
+  beam: {
+    id: 'beam',
+    label: '眉开眼笑',
+    group: 'cheer',
     leftEye: 'crescent_up',
     rightEye: 'crescent_up',
     showBrows: false,
     mouth: 'smile',
     glyph: 'blush',
   },
-  laughing: {
-    id: 'laughing',
-    label: '开怀大笑',
-    group: 'joy',
+  giggle: {
+    id: 'giggle',
+    label: '哈哈大笑',
+    group: 'cheer',
     leftEye: 'crescent_up',
     rightEye: 'crescent_up',
     leftScale: 1.08,
@@ -211,10 +211,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'open_smile',
     glyph: 'blush',
   },
-  wink: {
-    id: 'wink',
-    label: '俏皮眨眼',
-    group: 'joy',
+  blink_wink: {
+    id: 'blink_wink',
+    label: '偷偷眨眼',
+    group: 'cheer',
     leftEye: 'orb',
     rightEye: 'crescent_up',
     showBrows: true,
@@ -223,10 +223,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'cat',
     glyph: 'blush',
   },
-  love_eyes: {
-    id: 'love_eyes',
-    label: '满眼喜欢',
-    group: 'joy',
+  adore: {
+    id: 'adore',
+    label: '爱心眼',
+    group: 'cheer',
     leftEye: 'heart',
     rightEye: 'heart',
     showBrows: true,
@@ -235,10 +235,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#F7B8C8',
     glyph: 'blush',
   },
-  shy_blush: {
-    id: 'shy_blush',
+  blush: {
+    id: 'blush',
     label: '害羞脸红',
-    group: 'joy',
+    group: 'cheer',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 0.94,
@@ -252,10 +252,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'wavy',
     glyph: 'blush',
   },
-  starry_eyed: {
-    id: 'starry_eyed',
-    label: '崇拜星星眼',
-    group: 'joy',
+  sparkle: {
+    id: 'sparkle',
+    label: '闪亮星星眼',
+    group: 'cheer',
     leftEye: 'star4',
     rightEye: 'star4',
     showBrows: true,
@@ -264,10 +264,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#F8E3A3',
     glyph: 'spark',
   },
-  smug_proud: {
-    id: 'smug_proud',
-    label: '得意骄傲',
-    group: 'joy',
+  smirk: {
+    id: 'smirk',
+    label: '小得意',
+    group: 'cheer',
     leftEye: 'orb',
     rightEye: 'orb',
     eyelid: 'top_flat',
@@ -278,11 +278,11 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'cat',
   },
 
-  // ---- Moods & Dramatic ----
-  pouty: {
-    id: 'pouty',
-    label: '委屈扁嘴',
-    group: 'mood',
+  // ---- Reactions ----
+  sulk: {
+    id: 'sulk',
+    label: '嘟嘴撒娇',
+    group: 'react',
     leftEye: 'orb',
     rightEye: 'orb',
     eyelid: 'slant_out',
@@ -292,10 +292,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'frown',
     glyph: 'blush',
   },
-  sad_droop: {
-    id: 'sad_droop',
-    label: '失落难过',
-    group: 'mood',
+  down: {
+    id: 'down',
+    label: '有点低落',
+    group: 'react',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 0.92,
@@ -309,10 +309,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'frown',
     eyeTint: '#D2DCE8',
   },
-  teary_cry: {
-    id: 'teary_cry',
-    label: '委屈落泪',
-    group: 'mood',
+  sob: {
+    id: 'sob',
+    label: '泪汪汪',
+    group: 'react',
     leftEye: 'chevron',
     rightEye: 'chevron',
     showBrows: true,
@@ -321,10 +321,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#CFE2F5',
     glyph: 'tear',
   },
-  angry_glare: {
-    id: 'angry_glare',
-    label: '生气瞪眼',
-    group: 'mood',
+  grumpy: {
+    id: 'grumpy',
+    label: '气鼓鼓',
+    group: 'react',
     leftEye: 'orb',
     rightEye: 'orb',
     eyelid: 'slant_in',
@@ -336,20 +336,20 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     furBristle: 0.45,
     eyeTint: '#F2A39B',
   },
-  speechless: {
-    id: 'speechless',
-    label: '无语凝噎',
-    group: 'mood',
+  blank: {
+    id: 'blank',
+    label: '一脸无语',
+    group: 'react',
     leftEye: 'line',
     rightEye: 'line',
     showBrows: false,
     mouth: 'flat',
     glyph: 'sweat',
   },
-  side_eye: {
-    id: 'side_eye',
-    label: '暗中观察',
-    group: 'mood',
+  peek_side: {
+    id: 'peek_side',
+    label: '斜眼偷瞄',
+    group: 'react',
     leftEye: 'orb',
     rightEye: 'orb',
     eyelid: 'top_flat',
@@ -359,10 +359,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     lookBiasX: 0.85,
     mouth: 'flat',
   },
-  shocked: {
-    id: 'shocked',
-    label: '震惊炸毛',
-    group: 'mood',
+  startled: {
+    id: 'startled',
+    label: '吓到炸毛',
+    group: 'react',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 0.58,
@@ -373,10 +373,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     furBristle: 1.0,
     glyph: 'bang',
   },
-  dizzy_spiral: {
-    id: 'dizzy_spiral',
-    label: '晕头转向',
-    group: 'mood',
+  dizzy: {
+    id: 'dizzy',
+    label: '转圈发晕',
+    group: 'react',
     leftEye: 'spiral',
     rightEye: 'spiral',
     showBrows: false,
@@ -385,10 +385,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     glyph: 'blush',
   },
 
-  // ---- Daily & Vision ----
-  watching: {
-    id: 'watching',
-    label: '盯屏观察',
+  // ---- Desktop Daily ----
+  screen_watch: {
+    id: 'screen_watch',
+    label: '看你屏幕',
     group: 'daily',
     leftEye: 'orb',
     rightEye: 'orb',
@@ -399,9 +399,9 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'dot',
     glyph: 'vision_rings',
   },
-  aha_eureka: {
-    id: 'aha_eureka',
-    label: '灵光一现',
+  idea: {
+    id: 'idea',
+    label: '想到点子',
     group: 'daily',
     leftEye: 'orb',
     rightEye: 'orb',
@@ -413,9 +413,9 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#F9E8B2',
     glyph: 'spark',
   },
-  sleepy_drowsy: {
-    id: 'sleepy_drowsy',
-    label: '犯困打盹',
+  doze: {
+    id: 'doze',
+    label: '迷糊犯困',
     group: 'daily',
     leftEye: 'orb',
     rightEye: 'orb',
@@ -426,9 +426,9 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     mouth: 'open_o',
     glyph: 'zzz',
   },
-  mischievous: {
-    id: 'mischievous',
-    label: '毒舌坏笑',
+  tease: {
+    id: 'tease',
+    label: '调皮坏笑',
     group: 'daily',
     leftEye: 'orb',
     rightEye: 'orb',
@@ -440,11 +440,11 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#F5DFB0',
   },
 
-  // ---- Agent & Status ----
-  coding_terminal: {
-    id: 'coding_terminal',
+  // ---- Status Feedback ----
+  working: {
+    id: 'working',
     label: '后台干活',
-    group: 'agent',
+    group: 'status',
     leftEye: 'orb',
     rightEye: 'orb',
     eyelid: 'top_flat',
@@ -455,10 +455,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#C8EDD6',
     glyph: 'code',
   },
-  task_verified: {
-    id: 'task_verified',
-    label: '任务搞定',
-    group: 'agent',
+  done_ok: {
+    id: 'done_ok',
+    label: '搞定啦',
+    group: 'status',
     leftEye: 'crescent_up',
     rightEye: 'crescent_up',
     showBrows: false,
@@ -466,10 +466,10 @@ export const EXPRESSION_RECIPES: Record<PetExpression, ExpressionRecipe> = {
     eyeTint: '#BBE6C8',
     glyph: 'check',
   },
-  task_warning: {
-    id: 'task_warning',
-    label: '受阻提醒',
-    group: 'agent',
+  alert: {
+    id: 'alert',
+    label: '异常提醒',
+    group: 'status',
     leftEye: 'orb',
     rightEye: 'orb',
     leftScale: 0.96,

@@ -123,7 +123,7 @@ export const SettingsWindowApp: React.FC = () => {
   const [micLevel, setMicLevel] = useState(0);
   const [previewExpression, setPreviewExpression] = useState<PetExpression | null>(null);
   const [tab, setTab] = useState<TabKey>('connect');
-  const [exprGroup, setExprGroup] = useState<ExpressionGroup>('core');
+  const [exprGroup, setExprGroup] = useState<ExpressionGroup>('voice');
   const [showKey, setShowKey] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [voices, setVoices] = useState<VoiceInfo[]>(BUILTIN_VOICES);

@@ -117,7 +117,7 @@ npm run dev
 | --- | --- |
 | **Left-drag the pet** | Move anywhere on screen (position persisted, high-DPI safe) |
 | **Mouse wheel over the pet** | Scale the pet and dock proportionally (`50%–140%`) |
-| **Single click** | Pet/pat interaction (`happy_squint` reaction) |
+| **Single click** | Pet/pat interaction (`beam` smiling reaction) |
 | **Rapid 4× clicks** | Triggers the dizzy spiral easter-egg expression |
 | **Right-click the pet** | Toggle the quick expression bar |
 | **Right-click tray icon** | Show/hide pet, connect/disconnect, switch Devil/Angel, reset position, quit |
@@ -192,6 +192,14 @@ npm start           # Build and launch desktop app
     </tr>
   </table>
 </div>
+
+---
+
+## Acknowledgments & Inspiration
+
+- **[GrinZero/super-looi](https://github.com/GrinZero/super-looi)** (GPL-3.0): Inspired the minimalist luminous geometric face concept. All Electron/React/Canvas 2D rendering code, cartoon fluff-ball artwork, and the 30 expression definitions in KimPet are independently written from scratch, with no source code or image assets copied from `super-looi`.
+- **[MOSS-Live 1.1](https://platform.moss.cn/docs/models/moss-live-1.1)**: Public full-duplex realtime audio & vision API documentation.
+- Thanks to the open-source communities behind **Electron**, **React**, **TypeScript**, **Vite**, and **Lucide**.
 
 ---
 
