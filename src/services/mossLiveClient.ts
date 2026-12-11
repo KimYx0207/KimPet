@@ -117,6 +117,7 @@ export class MossLiveClient {
   private connectionState: ConnectionState = 'disconnected';
   private taggedModeEnabled = false;
   private negotiatedVideo: NegotiatedVideoParams | null = null;
+  private mediaConfigureRetried = false;
 
   // Mic capture
   private micStream: MediaStream | null = null;
@@ -209,6 +210,7 @@ export class MossLiveClient {
     this.sessionId = null;
     this.taggedModeEnabled = false;
     this.negotiatedVideo = null;
+    this.mediaConfigureRetried = false;
     this.micStarted = false;
     this.uploadedSamples16k = 0n;
     this.userText = '';
@@ -495,6 +497,7 @@ export class MossLiveClient {
           binary_protocol: 'tagged-v1',
         });
 
+        this.mediaConfigureRetried = false;
         window.mosspuff.mossSendJson({
           action: 'media.configure',
           profile: 'standard',
@@ -502,8 +505,8 @@ export class MossLiveClient {
             stream: {
               codecs: ['vp8', 'vp9', 'h264'],
               fps: 5,
-              bitrate_kbps: 600,
-              max_long_side: 640,
+              bitrate_kbps: 2000,
+              max_long_side: 1920,
             },
             interval_ms: 1000,
           },
@@ -522,6 +525,23 @@ export class MossLiveClient {
 
       case 'media.configured': {
         if (data.error) {
+          if (!this.mediaConfigureRetried) {
+            this.mediaConfigureRetried = true;
+            window.mosspuff.mossSendJson({
+              action: 'media.configure',
+              profile: 'standard',
+              video: {
+                stream: {
+                  codecs: ['vp8', 'vp9', 'h264'],
+                  fps: 5,
+                  bitrate_kbps: 1200,
+                  max_long_side: 1280,
+                },
+                interval_ms: 1000,
+              },
+            });
+            return;
+          }
           this.callbacks.onError(`媒体协商失败: ${String(data.error)}`);
           return;
         }
@@ -531,8 +551,8 @@ export class MossLiveClient {
           this.negotiatedVideo = {
             codec: stream.codec,
             fps: Number(stream.fps) || 5,
-            bitrate_kbps: Number(stream.bitrate_kbps) || 600,
-            max_long_side: Number(stream.max_long_side) || 640,
+            bitrate_kbps: Number(stream.bitrate_kbps) || 1200,
+            max_long_side: Number(stream.max_long_side) || 1280,
             keyframe_interval_ms: Number(stream.keyframe_interval_ms) || 10000,
           };
         }

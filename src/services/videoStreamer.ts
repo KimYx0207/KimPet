@@ -86,7 +86,9 @@ export class MossVideoStreamer {
       }
       return await navigator.mediaDevices.getDisplayMedia({
         video: {
-          frameRate: { ideal: 10, max: 15 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 5, max: 10 },
         },
         audio: false,
       });
@@ -118,9 +120,14 @@ export class MossVideoStreamer {
       });
     }
 
-    const rawW = videoEl.videoWidth || 640;
-    const rawH = videoEl.videoHeight || 480;
-    const maxLong = Math.min(params.max_long_side || 640, 960);
+    const rawW = videoEl.videoWidth || (this.source === 'screen' ? 1920 : 640);
+    const rawH = videoEl.videoHeight || (this.source === 'screen' ? 1080 : 480);
+    // Screen sharing prioritizes sharp readable desktop text (up to negotiated 1920px @ 2fps);
+    // camera stays compact (<= 640px @ 3fps) so simultaneous camera + screen never blurs text.
+    const isScreen = this.source === 'screen';
+    const maxLong = isScreen
+      ? Math.min(params.max_long_side || 1600, 1920)
+      : Math.min(params.max_long_side || 640, 640);
     const scale = Math.min(1, maxLong / Math.max(rawW, rawH));
     // Video codecs require even width/height
     const encW = Math.max(64, Math.floor((rawW * scale) / 2) * 2);
@@ -130,10 +137,19 @@ export class MossVideoStreamer {
     this.canvas.width = encW;
     this.canvas.height = encH;
     this.canvasCtx = this.canvas.getContext('2d');
+    if (this.canvasCtx) {
+      this.canvasCtx.imageSmoothingEnabled = true;
+      this.canvasCtx.imageSmoothingQuality = 'high';
+    }
 
     const codecName = mapWebCodecsString(params.codec);
-    const sendFps = Math.max(1, Math.min(params.fps || 5, 5));
-    const bitrate = Math.min((params.bitrate_kbps || 600) * 1000, 900_000);
+    const sendFps = isScreen
+      ? Math.max(1, Math.min(params.fps || 2, 2))
+      : Math.max(1, Math.min(params.fps || 3, 3));
+    const serverBitrateBps = (params.bitrate_kbps || (isScreen ? 1800 : 600)) * 1000;
+    const bitrate = isScreen
+      ? Math.min(Math.max(serverBitrateBps, 1_200_000), 2_500_000)
+      : Math.min(serverBitrateBps, 600_000);
 
     const encoder = new VideoEncoder({
       output: (chunk) => {
@@ -170,7 +186,9 @@ export class MossVideoStreamer {
     this.running = true;
 
     const intervalMs = Math.round(1000 / sendFps);
-    const keyframeEveryFrames = Math.max(5, sendFps * 3);
+    const keyframeEveryFrames = isScreen
+      ? Math.max(4, sendFps * 4)
+      : Math.max(5, sendFps * 3);
 
     const tick = () => {
       if (!this.running || !this.videoEl || !this.canvas || !this.canvasCtx || !this.encoder) {
