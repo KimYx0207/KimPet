@@ -444,7 +444,7 @@ async function run() {
     const point = await evaluate(() => {
       const rect = document.querySelector('.pet-canvas').getBoundingClientRect();
       window.__uiSmokeContextTrusted = false;
-      document.addEventListener('contextmenu', event => { window.__uiSmokeContextTrusted = event.isTrusted; }, { once: true });
+      document.addEventListener('contextmenu', event => { window.__uiSmokeContextTrusted = event.isTrusted; }, { once: true, capture: true });
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
