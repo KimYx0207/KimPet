@@ -115,6 +115,8 @@ export class RealtimeAudioPlayer {
     source.onended = () => {
       if (item.completed) return;
       item.completed = true;
+      source.onended = null;
+      source.disconnect();
       this.scheduled = this.scheduled.filter((s) => s !== item);
       if (meta) {
         this.callbacks.onChunkCompleted(meta);
@@ -176,11 +178,15 @@ export class RealtimeAudioPlayer {
           // already stopped
         }
       }
+      item.source.disconnect();
     }
 
-    // Reset nextPlayTime if queue is now empty
-    if (this.scheduled.length === 0 && this.ctx) {
-      this.nextPlayTime = this.ctx.currentTime;
+    // Removing the queue tail must also remove its reserved playback time.
+    if (this.ctx) {
+      this.nextPlayTime = this.scheduled.reduce(
+        (end, item) => Math.max(end, item.startTime + item.durationSec),
+        this.ctx.currentTime
+      );
     }
 
     this.callbacks.onPlaybackStopped(runId, turnId, playedAudioMs);
@@ -197,6 +203,7 @@ export class RealtimeAudioPlayer {
       } catch {
         // ignore
       }
+      item.source.disconnect();
     }
     this.scheduled = [];
     if (this.ctx) {
@@ -211,6 +218,7 @@ export class RealtimeAudioPlayer {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.analyser?.disconnect();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

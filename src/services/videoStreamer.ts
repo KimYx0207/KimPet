@@ -31,6 +31,8 @@ export class MossVideoStreamer {
   private timerId: number | null = null;
   private frameIndex = 0;
   private running = false;
+  private generation = 0;
+  private cancelPendingWait: (() => void) | null = null;
 
   constructor(options: {
     source: VideoSourceKind;
@@ -51,6 +53,22 @@ export class MossVideoStreamer {
 
   public async start(params: NegotiatedVideoParams): Promise<MediaStream> {
     this.stop();
+    const generation = this.generation;
+    try {
+      return await this.startCapture(params, generation);
+    } catch (err) {
+      // A superseded start must never tear down its replacement.
+      if (generation === this.generation) this.stop();
+      throw err;
+    }
+  }
+
+  private async startCapture(params: NegotiatedVideoParams, generation: number): Promise<MediaStream> {
+    const assertCurrent = () => {
+      if (generation !== this.generation) {
+        throw new DOMException('视频启动已取消', 'AbortError');
+      }
+    };
 
     if (typeof VideoEncoder === 'undefined') {
       throw new Error('当前环境不支持 WebCodecs VideoEncoder，无法发送实时视频流');
@@ -68,10 +86,12 @@ export class MossVideoStreamer {
             audio: false,
           });
         } catch (err) {
+          assertCurrent();
           // Windows Media Foundation sometimes takes ~250ms to release a recently closed webcam
           const name = err instanceof DOMException ? err.name : '';
           if (name === 'NotReadableError' || name === 'AbortError') {
-            await new Promise((r) => setTimeout(r, 350));
+            await this.waitForStartup(350);
+            assertCurrent();
             return await navigator.mediaDevices.getUserMedia({
               video: {
                 width: { ideal: 640 },
@@ -95,11 +115,16 @@ export class MossVideoStreamer {
     };
 
     const stream = await acquireStream();
+    if (generation !== this.generation) {
+      for (const track of stream.getTracks()) track.stop();
+      assertCurrent();
+    }
 
     this.stream = stream;
     const videoTrack = stream.getVideoTracks()[0];
     if (videoTrack) {
       videoTrack.onended = () => {
+        if (generation !== this.generation) return;
         this.stop();
         this.onEnded?.();
       };
@@ -109,15 +134,14 @@ export class MossVideoStreamer {
     videoEl.srcObject = stream;
     videoEl.muted = true;
     videoEl.playsInline = true;
-    await videoEl.play();
     this.videoEl = videoEl;
+    await videoEl.play();
+    assertCurrent();
 
     // Wait briefly if metadata dimensions aren't populated yet
     if (videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
-      await new Promise<void>((resolve) => {
-        videoEl.onloadedmetadata = () => resolve();
-        setTimeout(resolve, 600);
-      });
+      await this.waitForStartup(600, videoEl);
+      assertCurrent();
     }
 
     const rawW = videoEl.videoWidth || (this.source === 'screen' ? 1920 : 640);
@@ -137,23 +161,30 @@ export class MossVideoStreamer {
     this.canvas.width = encW;
     this.canvas.height = encH;
     this.canvasCtx = this.canvas.getContext('2d');
-    if (this.canvasCtx) {
-      this.canvasCtx.imageSmoothingEnabled = true;
-      this.canvasCtx.imageSmoothingQuality = 'high';
-    }
+    if (!this.canvasCtx) throw new Error('无法创建视频绘制上下文');
+    this.canvasCtx.imageSmoothingEnabled = true;
+    this.canvasCtx.imageSmoothingQuality = 'high';
 
     const codecName = mapWebCodecsString(params.codec);
     const sendFps = isScreen
       ? Math.max(1, Math.min(params.fps || 2, 2))
       : Math.max(1, Math.min(params.fps || 3, 3));
     const serverBitrateBps = (params.bitrate_kbps || (isScreen ? 1800 : 600)) * 1000;
+    // The negotiated bitrate is an upper budget, not a request to raise low budgets.
     const bitrate = isScreen
-      ? Math.min(Math.max(serverBitrateBps, 1_200_000), 2_500_000)
+      ? Math.min(serverBitrateBps, 2_500_000)
       : Math.min(serverBitrateBps, 600_000);
+
+    const fail = (err: unknown) => {
+      if (generation !== this.generation || !this.running) return;
+      console.error('[MossVideoStreamer] encoder error:', err);
+      this.stop();
+      this.onEnded?.();
+    };
 
     const encoder = new VideoEncoder({
       output: (chunk) => {
-        if (!this.running) return;
+        if (!this.running || generation !== this.generation) return;
         const payloadSize = chunk.byteLength;
         const packet = new Uint8Array(10 + payloadSize);
         packet[0] = this.tagByte;
@@ -163,9 +194,7 @@ export class MossVideoStreamer {
         chunk.copyTo(packet.subarray(10));
         this.onPacket(packet);
       },
-      error: (err) => {
-        console.error('[MossVideoStreamer] encoder error:', err);
-      },
+      error: fail,
     });
 
     const config: VideoEncoderConfig = {
@@ -180,8 +209,8 @@ export class MossVideoStreamer {
       config.avc = { format: 'annexb' };
     }
 
-    encoder.configure(config);
     this.encoder = encoder;
+    encoder.configure(config);
     this.frameIndex = 0;
     this.running = true;
 
@@ -191,7 +220,7 @@ export class MossVideoStreamer {
       : Math.max(5, sendFps * 3);
 
     const tick = () => {
-      if (!this.running || !this.videoEl || !this.canvas || !this.canvasCtx || !this.encoder) {
+      if (generation !== this.generation || !this.running || !this.videoEl || !this.canvas || !this.canvasCtx || !this.encoder) {
         return;
       }
       if (this.encoder.encodeQueueSize > 3) {
@@ -215,12 +244,34 @@ export class MossVideoStreamer {
 
     // Send first keyframe quickly
     tick();
-    this.timerId = window.setInterval(tick, intervalMs);
+    this.timerId = window.setInterval(() => {
+      try {
+        tick();
+      } catch (err) {
+        fail(err);
+      }
+    }, intervalMs);
     return stream;
   }
 
+  private waitForStartup(delayMs: number, videoEl?: HTMLVideoElement): Promise<void> {
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        if (videoEl) videoEl.onloadedmetadata = null;
+        if (this.cancelPendingWait === finish) this.cancelPendingWait = null;
+        resolve();
+      };
+      const timer = setTimeout(finish, delayMs);
+      this.cancelPendingWait = finish;
+      if (videoEl) videoEl.onloadedmetadata = finish;
+    });
+  }
+
   public stop(): void {
+    this.generation += 1;
     this.running = false;
+    this.cancelPendingWait?.();
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;

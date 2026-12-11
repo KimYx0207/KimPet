@@ -38,6 +38,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Media regression tests
+        run: npm test
+
       - name: Build installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false

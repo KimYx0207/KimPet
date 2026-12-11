@@ -1,6 +1,6 @@
 {
   "name": "mosspuff",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "KimPet (老金桌宠) — Minimalist full-duplex voice & vision AI fluff-ball desktop pet supporting multiple realtime APIs and custom Base URLs.",
   "main": "dist-electron/main.js",
   "author": "Kim (老金) <https://github.com/KimYx0207>",
@@ -21,6 +21,7 @@
     "build": "tsc --noEmit && npm run build:electron && npm run build:renderer",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "node --require ./tests/register-ts.cjs --test",
     "dist:win": "npm run build && electron-builder --win --publish never",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
     "dist:dir": "npm run build && electron-builder --dir"

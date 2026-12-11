@@ -125,6 +125,7 @@ export class MossLiveClient {
   private micWorklet: AudioWorkletNode | null = null;
   private micFallbackNode: ScriptProcessorNode | null = null;
   private micStarted = false;
+  private micGeneration = 0;
   private micMuted = false;
   private uploadedSamples16k = 0n;
   private lastMicLevelReportAt = 0;
@@ -298,9 +299,9 @@ export class MossLiveClient {
       getSampleCount16k: () => this.uploadedSamples16k,
       onPacket: (pkt) => window.mosspuff.mossSendBinary(pkt),
       onEnded: () => {
-        if (this.cameraStreamer === streamer) {
-          this.cameraStreamer = null;
-        }
+        if (this.cameraStreamer !== streamer) return;
+        this.cameraStreamer = null;
+        this.cameraPending = false;
         window.mosspuff.mossSendJson({
           action: 'video.state',
           source: 'camera',
@@ -325,13 +326,17 @@ export class MossLiveClient {
       this.callbacks.onVideoStateChange('camera', true);
       return true;
     } catch (err) {
+      if (this.cameraStreamer !== streamer) {
+        streamer.stop();
+        return false;
+      }
       this.stopCamera();
       this.callbacks.onError(
         `开启摄像头失败: ${err instanceof Error ? err.message : String(err)}`
       );
       return false;
     } finally {
-      this.cameraPending = false;
+      if (this.cameraStreamer === streamer) this.cameraPending = false;
     }
   }
 
@@ -358,9 +363,9 @@ export class MossLiveClient {
       getSampleCount16k: () => this.uploadedSamples16k,
       onPacket: (pkt) => window.mosspuff.mossSendBinary(pkt),
       onEnded: () => {
-        if (this.screenStreamer === streamer) {
-          this.screenStreamer = null;
-        }
+        if (this.screenStreamer !== streamer) return;
+        this.screenStreamer = null;
+        this.screenPending = false;
         window.mosspuff.mossSendJson({
           action: 'video.state',
           source: 'screen',
@@ -385,13 +390,17 @@ export class MossLiveClient {
       this.callbacks.onVideoStateChange('screen', true);
       return true;
     } catch (err) {
+      if (this.screenStreamer !== streamer) {
+        streamer.stop();
+        return false;
+      }
       this.stopScreen();
       this.callbacks.onError(
         `开启屏幕共享失败: ${err instanceof Error ? err.message : String(err)}`
       );
       return false;
     } finally {
-      this.screenPending = false;
+      if (this.screenStreamer === streamer) this.screenPending = false;
     }
   }
 
@@ -910,6 +919,8 @@ export class MossLiveClient {
   private async startMic(): Promise<void> {
     if (this.micStarted || this.micStream) return;
     this.micStarted = true;
+    const generation = ++this.micGeneration;
+    const isCurrent = () => generation === this.micGeneration;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -921,6 +932,11 @@ export class MossLiveClient {
         },
         video: false,
       });
+      // Permission may resolve after disconnect, or after a new session starts.
+      if (!isCurrent()) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       this.micStream = stream;
 
       const ctx = new AudioContext();
@@ -928,6 +944,7 @@ export class MossLiveClient {
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
+      if (!isCurrent()) return;
 
       const source = ctx.createMediaStreamSource(stream);
       const zeroGain = ctx.createGain();
@@ -940,10 +957,11 @@ export class MossLiveClient {
         const blobUrl = URL.createObjectURL(blob);
         try {
           await ctx.audioWorklet.addModule(blobUrl);
+          if (!isCurrent()) return;
           const worklet = new AudioWorkletNode(ctx, 'pcm-16k-capture');
           worklet.port.postMessage({ muted: this.micMuted });
           worklet.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-            this.emitPcmFrame(new Int16Array(e.data));
+            if (isCurrent()) this.emitPcmFrame(new Int16Array(e.data));
           };
           source.connect(worklet);
           worklet.connect(zeroGain);
@@ -951,6 +969,7 @@ export class MossLiveClient {
           this.micWorklet = worklet;
           workletReady = true;
         } catch (workletErr) {
+          if (!isCurrent()) return;
           console.warn('[MossLive] AudioWorklet failed, falling back to ScriptProcessor:', workletErr);
         } finally {
           URL.revokeObjectURL(blobUrl);
@@ -963,6 +982,7 @@ export class MossLiveClient {
         let frac = 0;
         const processor = ctx.createScriptProcessor(2048, 1, 1);
         processor.onaudioprocess = (ev) => {
+          if (!isCurrent()) return;
           const input = ev.inputBuffer.getChannelData(0);
           const outSamples: number[] = [];
           while (frac < input.length) {
@@ -993,7 +1013,8 @@ export class MossLiveClient {
         });
       }
     } catch (err) {
-      this.micStarted = false;
+      if (!isCurrent()) return;
+      this.stopMic();
       this.callbacks.onError(
         `麦克风初始化失败: ${err instanceof Error ? err.message : String(err)}`
       );
@@ -1001,6 +1022,7 @@ export class MossLiveClient {
   }
 
   private stopMic(): void {
+    this.micGeneration += 1;
     this.micStarted = false;
     if (this.micWorklet) {
       this.micWorklet.port.onmessage = null;
@@ -1025,6 +1047,7 @@ export class MossLiveClient {
   }
 
   private stopCamera(): void {
+    this.cameraPending = false;
     if (this.cameraStreamer) {
       const wasRunning = this.cameraStreamer.isRunning();
       this.cameraStreamer.stop();
@@ -1041,6 +1064,7 @@ export class MossLiveClient {
   }
 
   private stopScreen(): void {
+    this.screenPending = false;
     if (this.screenStreamer) {
       const wasRunning = this.screenStreamer.isRunning();
       this.screenStreamer.stop();
