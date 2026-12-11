@@ -247,3 +247,5 @@ npm start           # 构建并直接启动桌面端
 <div align="center">
   <p>⭐ 喜欢这只桌面小毛球的话，欢迎点个 Star 支持一下！</p>
 </div>
+
+发布新版本时同步修改 `package.json` / lockfile 版本，并补充 `docs/releases/v版本号.md` 的用户变更说明；版本门禁会阻止缺少说明或重复覆盖已发布版本。

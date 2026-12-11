@@ -247,3 +247,5 @@ Automated regressions exercise real application modules with controlled substitu
 <div align="center">
   <p>⭐ If you like this little desktop fluff-ball, consider giving it a Star!</p>
 </div>
+
+For a new release, update the package and lockfile versions together and add user-facing notes at `docs/releases/vVERSION.md`. The release gate rejects missing notes and never overwrites an already published version.

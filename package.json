@@ -1,6 +1,6 @@
 {
   "name": "mosspuff",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "KimPet (老金桌宠) — Minimalist full-duplex voice & vision AI fluff-ball desktop pet supporting multiple realtime APIs and custom Base URLs.",
   "main": "dist-electron/electron/main.js",
   "author": "Kim (老金) <https://github.com/KimYx0207>",

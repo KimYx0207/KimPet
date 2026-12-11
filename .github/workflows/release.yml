@@ -37,6 +37,9 @@ jobs:
         with:
           script: |
             const plan = await require('./.github/scripts/release-plan.cjs')({ github, context });
+            if (plan.publish && !require('node:fs').existsSync(`docs/releases/${plan.tag}.md`)) {
+              throw new Error(`Missing release notes: docs/releases/${plan.tag}.md`);
+            }
             for (const [key, value] of Object.entries(plan)) core.setOutput(key, String(value));
             core.info(JSON.stringify(plan));
 
@@ -129,6 +132,7 @@ jobs:
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}
+          body_path: docs/releases/${{ needs.prepare.outputs.tag }}.md
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
