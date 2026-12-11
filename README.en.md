@@ -52,10 +52,10 @@ Living cleanly in your system tray / menu bar as an animated cartoon fluff-ball,
 
 ## Key Features
 
-- **Multi-Provider & Custom Base URL Support**: Not locked to a single vendor. Add, switch, and remove multiple API profiles with selectable realtime protocols (`MOSS-Live`, `OpenAI Realtime`, `Custom WebSocket`), custom `Base URL` (`wss://` or `https://` auto-normalized), `API Key`, and `Model ID`. All keys are stored locally on your machine only.
+- **Multi-Provider & Custom Base URL Support**: Not locked to a single vendor. Add, switch, and remove multiple API profiles with selectable realtime protocols (`MOSS-Live`, `OpenAI Realtime`, `Custom WebSocket`), custom `Base URL` (`wss://` or `https://` auto-normalized), `API Key` (with one-click console shortcut), and `Model ID`. All keys are stored locally on your machine only.
 - **Full-Duplex Realtime Voice & Vision**: Talk naturally, interrupt mid-sentence anytime, auto-standby on silence, and wake by voice or vision. On video-capable endpoints (such as MOSS-Live 1.1), toggle **Webcam** or **Screen Sharing** with one click so the pet sees what you see.
 - **30 Original Luminous Expressions**: Five expression categories covering voice states, warmth, reactions, vision, and tool states. Expressions switch automatically during conversation, standby, and pokes—or preview any of them manually via right-click or the dock sparkle button.
-- **Customizable Appearance & Overall Scaling**: Switch between **Devil**, **Angel**, and **Classic (5 fur palettes)**, plus **Fluffy** vs **Smooth** silhouettes. Defaults to a compact `78%` scale and resizes smoothly (`50%–140%`) via **mouse wheel over the pet** or the Settings slider & presets.
+- **Built-in Modes, Custom Avatars & Smart Scaling**: Switch between **Devil**, **Angel**, **Classic (5 fur palettes)**, and **Custom Image / Animated GIF** (PNG / WebP / GIF / JPG with transparent cutout or circular badge crop). Defaults to a compact `78%` scale and resizes smoothly (`50%–140%`) via **mouse wheel over the pet** or Settings, while keeping speech bubbles crisp at `1:1` scale.
 - **Unobtrusive Native Desktop UX**:
   - Runs purely in the Windows system tray / macOS menu bar (hidden from taskbar & Dock);
   - Single-instance lock (re-launching wakes the existing pet instead of spawning duplicates);

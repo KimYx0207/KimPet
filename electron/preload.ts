@@ -82,6 +82,21 @@ const api = {
     ipcRenderer.on('config:changed', handler);
     return () => ipcRenderer.removeListener('config:changed', handler);
   },
+  pickCustomAvatar: (): Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    fileName?: string;
+    dataUrl?: string;
+    error?: string;
+  }> => ipcRenderer.invoke('avatar:pick'),
+  loadCustomAvatar: (): Promise<{ fileName: string; dataUrl: string | null }> =>
+    ipcRenderer.invoke('avatar:load'),
+  clearCustomAvatar: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('avatar:clear'),
+  onCustomAvatarChanged: (cb: (dataUrl: string | null) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, dataUrl: string | null) => cb(dataUrl);
+    ipcRenderer.on('avatar:changed', handler);
+    return () => ipcRenderer.removeListener('avatar:changed', handler);
+  },
   setPreviewExpression: (expr: string | null) => {
     ipcRenderer.send('pet:set-preview-expr', expr);
   },

@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
+  ImagePlus,
   Phone,
   PhoneOff,
   Plus,
   RefreshCw,
   Save,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -40,14 +43,54 @@ const SCENARIO_MODES: Array<{
 ];
 
 const CHARACTER_MODES: Array<{
-  value: 'devil' | 'angel' | 'classic';
+  value: 'devil' | 'angel' | 'classic' | 'custom';
   label: string;
   desc: string;
 }> = [
   { value: 'devil', label: '小恶魔', desc: '黑毛球 · 红角红翅' },
   { value: 'angel', label: '小天使', desc: '白毛球 · 金环蓝翅' },
   { value: 'classic', label: '纯毛球', desc: '无配饰 · 可选 5 色' },
+  { value: 'custom', label: '自定义', desc: '导入 PNG / GIF 图片' },
 ];
+
+function getApiKeyConsole(
+  provider: ApiProviderProfile
+): { url: string; label: string; title: string } | null {
+  const lowerUrl = (provider.baseUrl || '').trim().toLowerCase();
+  if (provider.protocol === 'moss-live' || lowerUrl.includes('mosi.cn')) {
+    return {
+      url: 'https://platform.mosi.cn/',
+      label: '获取 Key',
+      title: '前往 MOSS 开放平台 (platform.mosi.cn) 获取 API Key',
+    };
+  }
+  if (provider.protocol === 'openai-realtime' || lowerUrl.includes('openai.com')) {
+    return {
+      url: 'https://platform.openai.com/api-keys',
+      label: '获取 Key',
+      title: '前往 OpenAI 控制台获取 API Key',
+    };
+  }
+  if (lowerUrl) {
+    try {
+      const normalized = provider.baseUrl
+        .trim()
+        .replace(/^wss:\/\//i, 'https://')
+        .replace(/^ws:\/\//i, 'http://');
+      const parsed = new URL(normalized);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return {
+          url: parsed.origin,
+          label: '打开站点',
+          title: `前往 ${parsed.origin}`,
+        };
+      }
+    } catch {
+      // ignore invalid partial URL while user is typing
+    }
+  }
+  return null;
+}
 
 const DEFAULT_PROVIDERS: ApiProviderProfile[] = [
   {
@@ -76,6 +119,8 @@ const FALLBACK_CONFIG: StoredConfig = {
   voiceId: '6c3152b1-1d4f-4e49-ade3-09f447712fec',
   themeId: 'obsidian-fluff',
   characterMode: 'devil',
+  customAvatarFile: '',
+  customAvatarShape: 'auto',
   bodyStyle: 'fluff',
   petScale: 0.78,
   scenarioPreset: 'normal',
@@ -131,6 +176,8 @@ export const SettingsWindowApp: React.FC = () => {
   const [voiceNotice, setVoiceNotice] = useState('');
   const [screenSources, setScreenSources] = useState<ScreenSourceInfo[]>([]);
   const [selectedSource, setSelectedSource] = useState('');
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
+  const [avatarNotice, setAvatarNotice] = useState('');
 
   const dragRef = useRef({ dragging: false });
   const savedTimerRef = useRef<number | null>(null);
@@ -143,11 +190,19 @@ export const SettingsWindowApp: React.FC = () => {
       .catch(() => {});
 
     window.mosspuff
+      .loadCustomAvatar?.()
+      .then((res) => setCustomAvatarUrl(res?.dataUrl ?? null))
+      .catch(() => {});
+
+    window.mosspuff
       .getConnectionStatus()
       .then((st) => setConnStatus(st))
       .catch(() => {});
 
     const unsubCfg = window.mosspuff.onConfigChanged((next) => setConfig(next));
+    const unsubAvatar = window.mosspuff.onCustomAvatarChanged?.((url) =>
+      setCustomAvatarUrl(url)
+    );
     const unsubExpr = window.mosspuff.onPreviewExpressionChanged((expr) =>
       setPreviewExpression(expr)
     );
@@ -156,6 +211,7 @@ export const SettingsWindowApp: React.FC = () => {
 
     return () => {
       unsubCfg();
+      unsubAvatar?.();
       unsubExpr();
       unsubConn();
       unsubMic();
@@ -338,6 +394,29 @@ export const SettingsWindowApp: React.FC = () => {
     connStatus.state === 'connected' ||
     connStatus.state === 'paused' ||
     connStatus.state === 'connecting';
+  const handlePickCustomAvatar = async () => {
+    setAvatarNotice('');
+    const res = await window.mosspuff?.pickCustomAvatar?.();
+    if (!res || res.canceled) return;
+    if (!res.ok) {
+      setAvatarNotice(res.error || '导入图片失败');
+      return;
+    }
+    if (res.dataUrl) {
+      setCustomAvatarUrl(res.dataUrl);
+    }
+    setAvatarNotice('已切换为自定义形象');
+  };
+
+  const handleClearCustomAvatar = async () => {
+    setAvatarNotice('');
+    await window.mosspuff?.clearCustomAvatar?.();
+    setCustomAvatarUrl(null);
+    setAvatarNotice('已清除自定义形象');
+  };
+
+  const apiKeyConsole = getApiKeyConsole(activeProvider);
+
   const scalePercent = Math.round((config.petScale ?? 0.78) * 100);
 
   return (
@@ -465,7 +544,20 @@ export const SettingsWindowApp: React.FC = () => {
 
               <div className="field-row">
                 <div className="field flex-1">
-                  <label>API Key</label>
+                  <div className="field-label-row">
+                    <label>API Key</label>
+                    {apiKeyConsole && (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        title={apiKeyConsole.title}
+                        onClick={() => window.mosspuff?.openExternal(apiKeyConsole.url)}
+                      >
+                        <ExternalLink size={11} />
+                        {apiKeyConsole.label}
+                      </button>
+                    )}
+                  </div>
                   <div className="input-with-icon">
                     <input
                       type={showKey ? 'text' : 'password'}
@@ -742,8 +834,8 @@ export const SettingsWindowApp: React.FC = () => {
               </div>
 
               <div className="field">
-                <label>毛球形象</label>
-                <div className="mode-grid">
+                <label>桌宠形象</label>
+                <div className="mode-grid-2">
                   {CHARACTER_MODES.map((m) => (
                     <button
                       key={m.value}
@@ -757,23 +849,84 @@ export const SettingsWindowApp: React.FC = () => {
                 </div>
               </div>
 
-              <div className="field">
-                <label>轮廓质感</label>
-                <div className="style-row">
-                  <button
-                    className={`preset-chip ${config.bodyStyle === 'fluff' ? 'active' : ''}`}
-                    onClick={() => handleSave({ bodyStyle: 'fluff' })}
-                  >
-                    顺毛绒边
-                  </button>
-                  <button
-                    className={`preset-chip ${config.bodyStyle === 'smooth' ? 'active' : ''}`}
-                    onClick={() => handleSave({ bodyStyle: 'smooth' })}
-                  >
-                    纯圆光滑
-                  </button>
+              {config.characterMode === 'custom' && (
+                <div className="field">
+                  <label>自定义形象图片</label>
+                  <div className="custom-avatar-panel">
+                    <div
+                      className={`custom-avatar-thumb shape-${config.customAvatarShape === 'circle' ? 'circle' : 'auto'}`}
+                    >
+                      {customAvatarUrl ? (
+                        <img src={customAvatarUrl} alt="自定义形象预览" draggable={false} />
+                      ) : (
+                        <ImagePlus size={22} />
+                      )}
+                    </div>
+                    <div className="custom-avatar-meta">
+                      <div className="custom-avatar-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-compact"
+                          onClick={handlePickCustomAvatar}
+                        >
+                          <Upload size={13} />
+                          <span>{customAvatarUrl ? '更换图片 / 动图' : '选择图片 / 动图'}</span>
+                        </button>
+                        {customAvatarUrl && (
+                          <button
+                            type="button"
+                            className="btn-ghost-danger"
+                            onClick={handleClearCustomAvatar}
+                          >
+                            <Trash2 size={12} />
+                            <span>清除</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="style-row">
+                        <button
+                          type="button"
+                          className={`preset-chip ${(config.customAvatarShape ?? 'auto') === 'auto' ? 'active' : ''}`}
+                          onClick={() => handleSave({ customAvatarShape: 'auto' })}
+                        >
+                          原图透明轮廓
+                        </button>
+                        <button
+                          type="button"
+                          className={`preset-chip ${config.customAvatarShape === 'circle' ? 'active' : ''}`}
+                          onClick={() => handleSave({ customAvatarShape: 'circle' })}
+                        >
+                          圆形徽章裁切
+                        </button>
+                      </div>
+                      <span className="field-hint">
+                        支持 PNG / WebP / GIF / JPG（≤ 8MB），推荐透明背景 PNG 或动图 GIF；自带呼吸悬浮与语音律动。
+                      </span>
+                      {avatarNotice && <span className="voice-notice">{avatarNotice}</span>}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {config.characterMode !== 'custom' && (
+                <div className="field">
+                  <label>轮廓质感</label>
+                  <div className="style-row">
+                    <button
+                      className={`preset-chip ${config.bodyStyle === 'fluff' ? 'active' : ''}`}
+                      onClick={() => handleSave({ bodyStyle: 'fluff' })}
+                    >
+                      顺毛绒边
+                    </button>
+                    <button
+                      className={`preset-chip ${config.bodyStyle === 'smooth' ? 'active' : ''}`}
+                      onClick={() => handleSave({ bodyStyle: 'smooth' })}
+                    >
+                      纯圆光滑
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {config.characterMode === 'classic' && (
                 <div className="field">
@@ -799,43 +952,45 @@ export const SettingsWindowApp: React.FC = () => {
                 </div>
               )}
 
-              <div className="field">
-                <div className="field-label-row">
-                  <label>30 套发光表情（点击预览，对话时 AI 也会自动切换）</label>
-                  {previewExpression && (
-                    <button className="link-btn" onClick={() => handleSelectExpr(null)}>
-                      恢复自动
-                    </button>
-                  )}
-                </div>
+              {config.characterMode !== 'custom' && (
+                <div className="field">
+                  <div className="field-label-row">
+                    <label>30 套发光表情（点击预览，对话时 AI 也会自动切换）</label>
+                    {previewExpression && (
+                      <button className="link-btn" onClick={() => handleSelectExpr(null)}>
+                        恢复自动
+                      </button>
+                    )}
+                  </div>
 
-                <div className="expr-group-tabs">
-                  {EXPRESSION_GROUPS.map((g) => (
-                    <button
-                      key={g.id}
-                      className={`expr-group-btn ${exprGroup === g.id ? 'active' : ''}`}
-                      onClick={() => setExprGroup(g.id)}
-                    >
-                      {g.label}
-                    </button>
-                  ))}
-                </div>
+                  <div className="expr-group-tabs">
+                    {EXPRESSION_GROUPS.map((g) => (
+                      <button
+                        key={g.id}
+                        className={`expr-group-btn ${exprGroup === g.id ? 'active' : ''}`}
+                        onClick={() => setExprGroup(g.id)}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
 
-                <div className="expr-grid">
-                  {groupExpressions.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`expr-chip ${previewExpression === item.id ? 'active' : ''}`}
-                      onClick={() =>
-                        handleSelectExpr(previewExpression === item.id ? null : item.id)
-                      }
-                    >
-                      <span className="expr-label">{item.label}</span>
-                      <span className="expr-kaomoji">{item.id}</span>
-                    </button>
-                  ))}
+                  <div className="expr-grid">
+                    {groupExpressions.map((item) => (
+                      <button
+                        key={item.id}
+                        className={`expr-chip ${previewExpression === item.id ? 'active' : ''}`}
+                        onClick={() =>
+                          handleSelectExpr(previewExpression === item.id ? null : item.id)
+                        }
+                      >
+                        <span className="expr-label">{item.label}</span>
+                        <span className="expr-kaomoji">{item.id}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>

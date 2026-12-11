@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { FluffPetCanvas, type CharacterMode } from './components/FluffPetCanvas';
+import { CustomPetAvatar } from './components/CustomPetAvatar';
 import { getThemeById } from './config/presets';
 import { EXPRESSION_RECIPES, isValidExpression } from './config/expressions';
 import { MossLiveClient, type TranscriptState } from './services/mossLiveClient';
@@ -39,6 +40,8 @@ const FALLBACK_CONFIG: StoredConfig = {
   voiceId: '6c3152b1-1d4f-4e49-ade3-09f447712fec',
   themeId: 'obsidian-fluff',
   characterMode: 'devil',
+  customAvatarFile: '',
+  customAvatarShape: 'auto',
   bodyStyle: 'fluff',
   petScale: 0.78,
   scenarioPreset: 'normal',
@@ -116,6 +119,7 @@ export const App: React.FC = () => {
     getInitialPreviewExpression
   );
   const [transientExpr, setTransientExpr] = useState<PetExpression | null>(null);
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
 
   const transientTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -150,9 +154,19 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
 
+    window.mosspuff
+      .loadCustomAvatar?.()
+      .then((res) => {
+        setCustomAvatarUrl(res?.dataUrl ?? null);
+      })
+      .catch(() => {});
+
     const unsubCfg = window.mosspuff.onConfigChanged((next) => {
       setConfig(next);
       clientRef.current?.updateSessionLive(next);
+    });
+    const unsubAvatar = window.mosspuff.onCustomAvatarChanged?.((url) => {
+      setCustomAvatarUrl(url);
     });
     const unsubSettings = window.mosspuff.onSettingsOpenChange((open) => {
       setSettingsOpen(open);
@@ -167,6 +181,7 @@ export const App: React.FC = () => {
 
     return () => {
       unsubCfg();
+      unsubAvatar?.();
       unsubSettings();
       unsubExpr();
       unsubWake();
@@ -389,6 +404,9 @@ export const App: React.FC = () => {
     statusToast || (config.showSubtitles && subtitleVisible && activeSubtitle)
   );
   const petScale = Math.max(0.5, Math.min(1.4, config.petScale ?? 0.78));
+  const useCustomAvatar = !modeOverride && config.characterMode === 'custom' && Boolean(customAvatarUrl);
+  const canvasMode: CharacterMode =
+    modeOverride ?? (config.characterMode === 'custom' ? 'devil' : config.characterMode ?? 'devil');
 
   useEffect(() => {
     window.mosspuff?.setTopInteractive(hasTopOverlay);
@@ -440,33 +458,61 @@ export const App: React.FC = () => {
         style={{ transform: `translateX(-50%) scale(${petScale})` }}
       >
         <div className="pet-stage">
-          <FluffPetCanvas
-            theme={theme}
-            characterMode={modeOverride ?? config.characterMode ?? 'devil'}
-            bodyStyle={config.bodyStyle || 'fluff'}
-            expression={activeExpression}
-            connectionState={connectionState}
-            audioLevel={audioLevel}
-            isUserSpeaking={isUserSpeaking}
-            isVisionActive={cameraOn || screenOn}
-            onPetClick={() => {
-              flashExpression('beam', 1500);
-            }}
-            onPetDizzy={() => {
-              flashExpression('dizzy', 2400);
-              showToast('呜哇——被戳晕啦 @_@', 2000);
-            }}
-            onWheelScale={(delta) => {
-              void window.mosspuff?.stepPetScale(delta).then((s) => {
-                showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
-              });
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setQuickExprOpen((v) => !v);
-            }}
-            onHoverChange={setPetHovered}
-          />
+          {useCustomAvatar && customAvatarUrl ? (
+            <CustomPetAvatar
+              src={customAvatarUrl}
+              shape={config.customAvatarShape === 'circle' ? 'circle' : 'auto'}
+              connectionState={connectionState}
+              audioLevel={audioLevel}
+              isUserSpeaking={isUserSpeaking}
+              isVisionActive={cameraOn || screenOn}
+              onPetClick={() => {
+                flashExpression('beam', 1500);
+              }}
+              onPetDizzy={() => {
+                flashExpression('dizzy', 2400);
+                showToast('呜哇——被戳晕啦 @_@', 2000);
+              }}
+              onWheelScale={(delta) => {
+                void window.mosspuff?.stepPetScale(delta).then((s) => {
+                  showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
+                });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                window.mosspuff?.toggleSettingsWindow();
+              }}
+              onHoverChange={setPetHovered}
+            />
+          ) : (
+            <FluffPetCanvas
+              theme={theme}
+              characterMode={canvasMode}
+              bodyStyle={config.bodyStyle || 'fluff'}
+              expression={activeExpression}
+              connectionState={connectionState}
+              audioLevel={audioLevel}
+              isUserSpeaking={isUserSpeaking}
+              isVisionActive={cameraOn || screenOn}
+              onPetClick={() => {
+                flashExpression('beam', 1500);
+              }}
+              onPetDizzy={() => {
+                flashExpression('dizzy', 2400);
+                showToast('呜哇——被戳晕啦 @_@', 2000);
+              }}
+              onWheelScale={(delta) => {
+                void window.mosspuff?.stepPetScale(delta).then((s) => {
+                  showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
+                });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setQuickExprOpen((v) => !v);
+              }}
+              onHoverChange={setPetHovered}
+            />
+          )}
         </div>
 
         {/* Bottom minimalist dark-frosted capsule dock */}

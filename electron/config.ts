@@ -22,7 +22,9 @@ export interface StoredConfig {
   model: string;
   voiceId: string;
   themeId: string;
-  characterMode: 'devil' | 'angel' | 'classic';
+  characterMode: 'devil' | 'angel' | 'classic' | 'custom';
+  customAvatarFile?: string;
+  customAvatarShape?: 'auto' | 'circle';
   bodyStyle: 'fluff' | 'smooth';
   petScale: number;
   scenarioPreset: 'eager' | 'normal' | 'cautious';
@@ -68,6 +70,8 @@ export const DEFAULT_CONFIG: StoredConfig = {
   voiceId: '6c3152b1-1d4f-4e49-ade3-09f447712fec',
   themeId: 'obsidian-fluff',
   characterMode: 'devil',
+  customAvatarFile: '',
+  customAvatarShape: 'auto',
   bodyStyle: 'fluff',
   petScale: 0.78,
   scenarioPreset: 'normal',

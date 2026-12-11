@@ -60,7 +60,9 @@ export interface StoredConfig {
   model: string;
   voiceId: string;
   themeId: string;
-  characterMode: 'devil' | 'angel' | 'classic';
+  characterMode: 'devil' | 'angel' | 'classic' | 'custom';
+  customAvatarFile?: string;
+  customAvatarShape?: 'auto' | 'circle';
   bodyStyle: 'fluff' | 'smooth';
   petScale: number;
   scenarioPreset: 'eager' | 'normal' | 'cautious';
@@ -113,6 +115,16 @@ export interface MossPuffApi {
   loadConfig: () => Promise<StoredConfig>;
   saveConfig: (patch: Partial<StoredConfig>) => Promise<StoredConfig>;
   onConfigChanged: (cb: (config: StoredConfig) => void) => () => void;
+  pickCustomAvatar: () => Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    fileName?: string;
+    dataUrl?: string;
+    error?: string;
+  }>;
+  loadCustomAvatar: () => Promise<{ fileName: string; dataUrl: string | null }>;
+  clearCustomAvatar: () => Promise<{ ok: boolean }>;
+  onCustomAvatarChanged: (cb: (dataUrl: string | null) => void) => () => void;
   setPreviewExpression: (expr: PetExpression | null) => void;
   onPreviewExpressionChanged: (cb: (expr: PetExpression | null) => void) => () => void;
 

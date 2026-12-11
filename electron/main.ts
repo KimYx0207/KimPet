@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -184,6 +185,53 @@ function applyPetScale(nextScaleRaw: number): number {
     });
   }
   return nextScale;
+}
+
+const MAX_CUSTOM_AVATAR_BYTES = 8 * 1024 * 1024;
+const AVATAR_MIME_MAP: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+function getCustomAvatarPath(fileName: string): string | null {
+  if (!fileName || path.basename(fileName) !== fileName) return null;
+  const ext = path.extname(fileName).toLowerCase();
+  if (!AVATAR_MIME_MAP[ext]) return null;
+  return path.join(app.getPath('userData'), fileName);
+}
+
+function readCustomAvatarDataUrl(fileName?: string): string | null {
+  if (!fileName) return null;
+  const fullPath = getCustomAvatarPath(fileName);
+  if (!fullPath || !fs.existsSync(fullPath)) return null;
+  try {
+    const stat = fs.statSync(fullPath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_CUSTOM_AVATAR_BYTES) return null;
+    const ext = path.extname(fullPath).toLowerCase();
+    const mime = AVATAR_MIME_MAP[ext];
+    if (!mime) return null;
+    const base64 = fs.readFileSync(fullPath).toString('base64');
+    return `data:${mime};base64,${base64}`;
+  } catch {
+    return null;
+  }
+}
+
+function removeSavedCustomAvatarFiles(): void {
+  const userDataDir = app.getPath('userData');
+  for (const ext of Object.keys(AVATAR_MIME_MAP)) {
+    const candidate = path.join(userDataDir, `custom-avatar${ext}`);
+    if (fs.existsSync(candidate)) {
+      try {
+        fs.unlinkSync(candidate);
+      } catch {
+        // ignore locked or already deleted file
+      }
+    }
+  }
 }
 
 function createTrayIcon(): Electron.NativeImage {
@@ -628,6 +676,20 @@ function createTray(): void {
         safeSend(settingsWindow, 'config:changed', next);
       },
     },
+    {
+      label: '切换：自定义形象',
+      click: () => {
+        const cfg = loadConfig();
+        const hasAvatar = Boolean(readCustomAvatarDataUrl(cfg.customAvatarFile));
+        const next = saveConfig({ characterMode: 'custom' });
+        safeSend(mainWindow, 'config:changed', next);
+        safeSend(settingsWindow, 'config:changed', next);
+        if (!hasAvatar) {
+          mainWindow?.showInactive();
+          openOrToggleSettingsWindow();
+        }
+      },
+    },
     { type: 'separator' },
     {
       label: '打开设置',
@@ -858,6 +920,84 @@ function registerIpc(): void {
     safeSend(mainWindow, 'config:changed', next);
     safeSend(settingsWindow, 'config:changed', next);
     return next;
+  });
+
+  ipcMain.handle('avatar:load', () => {
+    const cfg = loadConfig();
+    const fileName = cfg.customAvatarFile || '';
+    return {
+      fileName,
+      dataUrl: readCustomAvatarDataUrl(fileName),
+    };
+  });
+
+  ipcMain.handle('avatar:pick', async () => {
+    const owner =
+      settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()
+        ? settingsWindow
+        : mainWindow && !mainWindow.isDestroyed()
+          ? mainWindow
+          : undefined;
+
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: '选择自定义桌宠形象（PNG / WebP / GIF / JPG）',
+      properties: ['openFile'],
+      filters: [{ name: '图片与动图', extensions: ['png', 'webp', 'gif', 'jpg', 'jpeg'] }],
+    };
+
+    const result = owner
+      ? await dialog.showOpenDialog(owner, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions);
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+
+    const srcPath = result.filePaths[0];
+    const ext = path.extname(srcPath).toLowerCase();
+    if (!AVATAR_MIME_MAP[ext]) {
+      return { ok: false, error: '仅支持 PNG / WebP / GIF / JPG 格式图片' };
+    }
+
+    const stat = fs.statSync(srcPath);
+    if (!stat.isFile() || stat.size === 0) {
+      return { ok: false, error: '所选图片文件无效' };
+    }
+    if (stat.size > MAX_CUSTOM_AVATAR_BYTES) {
+      return { ok: false, error: '图片超过 8MB，请压缩后再导入' };
+    }
+
+    const destName = `custom-avatar${ext}`;
+    const destPath = path.join(app.getPath('userData'), destName);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    removeSavedCustomAvatarFiles();
+    fs.copyFileSync(srcPath, destPath);
+
+    const dataUrl = readCustomAvatarDataUrl(destName);
+    const next = saveConfig({
+      characterMode: 'custom',
+      customAvatarFile: destName,
+    });
+    safeSend(mainWindow, 'config:changed', next);
+    safeSend(settingsWindow, 'config:changed', next);
+    safeSend(mainWindow, 'avatar:changed', dataUrl);
+    safeSend(settingsWindow, 'avatar:changed', dataUrl);
+    return { ok: true, fileName: destName, dataUrl: dataUrl ?? undefined };
+  });
+
+  ipcMain.handle('avatar:clear', () => {
+    removeSavedCustomAvatarFiles();
+    const current = loadConfig();
+    const patch: Partial<StoredConfig> = { customAvatarFile: '' };
+    if (current.characterMode === 'custom') {
+      patch.characterMode = 'devil';
+    }
+    const next = saveConfig(patch);
+    safeSend(mainWindow, 'config:changed', next);
+    safeSend(settingsWindow, 'config:changed', next);
+    safeSend(mainWindow, 'avatar:changed', null);
+    safeSend(settingsWindow, 'avatar:changed', null);
+    return { ok: true };
   });
 
   ipcMain.handle('media:get-screen-sources', async () => {
