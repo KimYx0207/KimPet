@@ -19,15 +19,56 @@ const errors = [];
 const imageDecoding = [];
 let win;
 let activeCase = 'startup';
+let activeStage = 'initializing';
+let finished = false;
 let temporaryData;
+const startedAt = Date.now();
+
+function trace(message) {
+  console.log(`[UI smoke +${Date.now() - startedAt}ms] ${message}`);
+}
+
+function diagnosticState() {
+  if (!win || win.isDestroyed()) return { stage: activeStage, window: 'not available', rendererErrors: errors };
+  const contents = win.webContents;
+  return {
+    stage: activeStage, url: contents.getURL(), loading: contents.isLoading(),
+    mainFrameLoading: contents.isLoadingMainFrame(), debuggerAttached: contents.debugger.isAttached(),
+    rendererErrors: errors,
+  };
+}
+
+async function bounded(label, operation, timeoutMs = 5000) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function stage(label, operation, timeoutMs = 5000) {
+  activeStage = label;
+  trace(`START ${label}`);
+  const result = await bounded(label, operation, timeoutMs);
+  assertNoErrors();
+  trace(`DONE ${label}`);
+  return result;
+}
+
+const cdp = (method, params) => bounded(`CDP ${method}`, () => win.webContents.debugger.sendCommand(method, params));
 
 // Isolate Chromium storage from the installed app and from a developer profile.
 temporaryData = fs.mkdtempSync(path.join(os.tmpdir(), 'kimpet-ui-smoke-'));
 app.setPath('userData', temporaryData);
 app.disableHardwareAcceleration();
 const watchdog = setTimeout(() => {
-  console.error(`[UI smoke] FAIL ${activeCase}: overall 60-second timeout`);
-  app.exit(1);
+  fail(new Error('overall 60-second timeout'));
 }, 60000);
 
 function assertNoErrors() {
@@ -36,7 +77,7 @@ function assertNoErrors() {
 
 async function evaluate(fn, ...args) {
   assertNoErrors();
-  return win.webContents.executeJavaScript(`(${fn.toString()})(...${JSON.stringify(args)})`, true);
+  return bounded(`Renderer evaluation during ${activeCase}`, () => win.webContents.executeJavaScript(`(${fn.toString()})(...${JSON.stringify(args)})`, true));
 }
 
 async function until(label, predicate, timeoutMs = 5000) {
@@ -72,7 +113,7 @@ async function fill(selector, value) {
   await focus(selector);
   await evaluate((selector) => document.querySelector(selector).select(), selector);
   // CDP input reaches Chromium's editing pipeline and React's real input listener.
-  await win.webContents.debugger.sendCommand('Input.insertText', { text: value });
+  await cdp('Input.insertText', { text: value });
   await until(`input ${selector}`, () => evaluate((selector, value) => document.querySelector(selector)?.value === value, selector, value));
 }
 
@@ -80,12 +121,14 @@ async function press(key) {
   const codes = { Enter: 13, ArrowRight: 39, ArrowLeft: 37, Home: 36, End: 35 };
   const event = { key, code: key, windowsVirtualKeyCode: codes[key] };
   assert.ok(event.windowsVirtualKeyCode, `Unsupported test key: ${key}`);
-  await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown', ...(key === 'Enter' ? { text: '\r' } : {}) });
-  await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+  await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyDown', ...(key === 'Enter' ? { text: '\r' } : {}) });
+  await cdp('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
 }
 
 async function scenario(name, run) {
   activeCase = name;
+  activeStage = `scenario ${passed.length + 1}`;
+  trace(`START scenario ${passed.length + 1}: ${name}`);
   await run();
   assertNoErrors();
   passed.push(name);
@@ -104,7 +147,7 @@ async function checkImageDecoders(validateAvatarImage) {
     }
     // Electron 43's nativeImage buffer decoder only handles PNG/JPEG. Observe
     // its result, but gate avatar compatibility on the actual production decoder.
-    const productionDecoded = await validateAvatarImage(bytes, script => win.webContents.executeJavaScript(script));
+    const productionDecoded = await bounded(`${sample.format} production image decode`, () => validateAvatarImage(bytes, script => win.webContents.executeJavaScript(script)));
     assert.equal(productionDecoded, true, `${sample.format} production avatar validation`);
     const chromium = await evaluate(async (sample) => {
       const image = new Image();
@@ -125,13 +168,14 @@ async function checkImageDecoders(validateAvatarImage) {
     imageDecoding.push(result);
     console.log(`[Image smoke] PASS ${JSON.stringify(result)}`);
   }
-  const malformed = await validateAvatarImage(Buffer.from('GIF89a', 'ascii'), script => win.webContents.executeJavaScript(script));
+  const malformed = await bounded('malformed production image decode', () => validateAvatarImage(Buffer.from('GIF89a', 'ascii'), script => win.webContents.executeJavaScript(script)));
   assert.equal(malformed, false, 'a truncated GIF header is not a decodable avatar');
   imageDecoding.push({ format: 'malformed GIF header', productionDecoder: false });
   console.log('[Image smoke] PASS production decoder rejected malformed image bytes');
 }
 
 async function run() {
+  trace(`START Electron ${process.versions.electron} / Chromium ${process.versions.chrome}`);
   assert.ok(fs.existsSync(indexFile) && fs.existsSync(configModule) && fs.existsSync(imageValidationModule), 'Run npm run build before the UI smoke test');
   const { createDefaultConfig, normalizeConfig } = require(configModule);
   const { validateAvatarImage } = require(imageValidationModule);
@@ -152,7 +196,7 @@ async function run() {
     win.webContents.send('ui-smoke:update', structuredClone(mock.updateStatus));
   }
 
-  await app.whenReady();
+  await stage('app.whenReady', () => app.whenReady(), 10000);
   const testSession = session.fromPartition(`ui-smoke-${process.pid}`, { cache: false });
   testSession.setPermissionCheckHandler(() => false);
   testSession.setPermissionRequestHandler((_contents, permission, callback) => {
@@ -172,18 +216,42 @@ async function run() {
       contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
     },
   });
+  trace('BrowserWindow created (hidden 476x620)');
   win.webContents.setZoomFactor(1);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('preload-error', (_event, _file, error) => errors.push(`Preload: ${error.message}`));
-  win.webContents.on('render-process-gone', (_event, detail) => errors.push(`Renderer exited: ${detail.reason}`));
+  win.webContents.on('preload-error', (_event, file, error) => {
+    errors.push(`Preload ${file}: ${error.message}`);
+    trace(`Preload failed: ${error.message}`);
+  });
+  win.webContents.on('render-process-gone', (_event, detail) => {
+    if (finished) return;
+    errors.push(`Renderer exited: ${detail.reason}`);
+    trace(`Renderer exited: ${detail.reason}`);
+  });
+  // Capture startup errors before Runtime.enable: the real navigation must
+  // create a renderer target before we await a CDP runtime command.
+  win.webContents.on('console-message', (event, legacyLevel, legacyMessage) => {
+    if (event.level === 'error' || legacyLevel === 3) {
+      const message = event.message ?? legacyMessage;
+      errors.push(`Renderer console: ${message}`);
+      trace(`Renderer console error: ${message}`);
+    }
+  });
+  for (const name of ['did-start-loading', 'dom-ready', 'did-finish-load', 'did-stop-loading']) {
+    win.webContents.on(name, () => trace(`navigation ${name}`));
+  }
+  win.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+    trace(`navigation failed (${code}): ${description} ${url}`);
+    if (isMainFrame) errors.push(`Navigation ${code}: ${description}`);
+  });
   win.webContents.debugger.attach('1.3');
+  trace('CDP attached; runtime enable waits until after navigation');
   win.webContents.debugger.on('message', (_event, method, params) => {
     if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') {
       errors.push(params.args.map(arg => arg.value ?? arg.description ?? '').join(' '));
     }
   });
-  await win.webContents.debugger.sendCommand('Runtime.enable');
 
   ipcMain.handle('ui-smoke:invoke', async (event, method, value) => {
     assert.equal(event.sender, win.webContents, 'Only the smoke window may use mock IPC');
@@ -229,8 +297,10 @@ async function run() {
         throw new Error(`Unexpected mock operation: ${method}`);
     }
   });
+  trace('Mock IPC registered');
 
-  await win.loadFile(indexFile, { query: { view: 'settings' } });
+  await stage('load settings document', () => win.loadFile(indexFile, { query: { view: 'settings' } }), 10000);
+  await stage('enable CDP runtime', () => cdp('Runtime.enable'));
   await scenario('production avatar decoder accepts PNG, JPEG, GIF and WebP and rejects malformed bytes', () => checkImageDecoders(validateAvatarImage));
   await until('settings loaded', () => evaluate(() => document.querySelector('.settings-save-status')?.textContent.includes('配置已保存至本机')));
   await evaluate(() => {
@@ -359,7 +429,7 @@ async function run() {
     mock.config.petScale = 0.78;
     mock.updateStatus = { ...mock.updateStatus, phase: 'available', background: true, message: '发现测试更新（模拟）' };
     win.setContentSize(360, 441);
-    await win.loadFile(indexFile);
+    await stage('load pet document', () => win.loadFile(indexFile), 10000);
     await until('pet update card', () => evaluate(() => Boolean(document.querySelector('.top-stage .update-notice-compact'))));
     await until('top area interactive', async () => mock.topInteractive);
     const card = await evaluate(() => {
@@ -377,8 +447,8 @@ async function run() {
       document.addEventListener('contextmenu', event => { window.__uiSmokeContextTrusted = event.isTrusted; }, { once: true });
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', buttons: 0, clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', buttons: 2, clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', buttons: 0, clickCount: 1 });
     await until('native menu bridge request', async () => mock.contextMenus === 1);
     assert.equal(mock.dragStarts, 0, 'a right click must not initiate left-button window dragging');
     assert.equal(await evaluate(() => window.__uiSmokeContextTrusted), true);
@@ -389,12 +459,18 @@ async function run() {
   console.log(JSON.stringify({ engine: `Electron ${process.versions.electron} / Chromium ${process.versions.chrome}`, scope: 'built React DOM with in-memory mock IPC; no devices or remote AI service', imageDecoding, passed, rendererErrors: errors }, null, 2));
 }
 
-run().then(() => finish(0), error => {
+function fail(error) {
+  if (finished) return;
   console.error(`[UI smoke] FAIL ${activeCase}: ${error.stack || error}`);
+  console.error(`[UI smoke] Diagnostic state: ${JSON.stringify(diagnosticState())}`);
   finish(1);
-});
+}
+
+run().then(() => finish(0), fail);
 
 function finish(code) {
+  if (finished) return;
+  finished = true;
   clearTimeout(watchdog);
   ipcMain.removeHandler('ui-smoke:invoke');
   if (win && !win.isDestroyed()) win.destroy();
