@@ -11,7 +11,7 @@
 <p>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-48c78e?style=flat-square" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-1f2937?style=flat-square" />
-  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Electron%2035%20%7C%20React%2019%20%7C%20TypeScript-3178c6?style=flat-square" />
+  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Electron%2037%20%7C%20React%2019%20%7C%20TypeScript-3178c6?style=flat-square" />
   <img alt="Realtime APIs" src="https://img.shields.io/badge/Realtime-MOSS--Live%20%7C%20OpenAI%20Realtime%20%7C%20Custom%20WS-8b5cf6?style=flat-square" />
 </p>
 

@@ -710,7 +710,7 @@ export const SettingsWindowApp: React.FC = () => {
               {/* Overall Scale Control */}
               <div className="field">
                 <div className="field-label-row">
-                  <label>整体缩放大小（鼠标停在毛球上滚轮也可直接调）</label>
+                  <label>毛球缩放大小（滚轮可调，文字区保持清晰原尺寸）</label>
                   <span className="scale-value">{scalePercent}%</span>
                 </div>
                 <div className="scale-control-row">

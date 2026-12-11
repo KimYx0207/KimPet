@@ -90,6 +90,7 @@ export interface ScreenSourceInfo {
 export interface MossPuffApi {
   setIgnoreMouseEvents: (ignore: boolean) => void;
   setTopInteractive: (active: boolean) => void;
+  setQuickExprInteractive: (open: boolean) => void;
   startWindowDrag: () => void;
   moveWindowDrag: () => void;
   endWindowDrag: () => void;

@@ -36,35 +36,40 @@ body,
   background: transparent;
 }
 
-.pet-root {
-  width: 360px;
-  height: 490px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 12px 16px 44px;
-  position: relative;
-}
-
-.pet-scale-stage {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform-origin: center bottom;
-  will-change: transform;
-}
-
 .top-stage {
-  width: 100%;
-  flex: 1;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 360px;
+  height: 176px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  min-height: 0;
-  padding-bottom: 4px;
+  padding: 10px 10px 8px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.top-stage > * {
+  pointer-events: auto;
+}
+
+.pet-body-stage {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 360px;
+  height: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 16px 31px;
+  transform-origin: center bottom;
+  will-change: transform;
 }
 
 .status-pill {
@@ -159,19 +164,21 @@ body,
 
 .quick-expr-bar {
   position: absolute;
-  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
-  max-width: 310px;
+  width: max-content;
+  max-width: 316px;
   padding: 6px 8px;
   border-radius: 14px;
   background: var(--glass-bg);
   border: 1.5px solid var(--glass-border);
   backdrop-filter: blur(14px);
   box-shadow: var(--shadow-soft);
-  z-index: 5;
+  z-index: 8;
 }
 
 .quick-expr-btn {

@@ -15,8 +15,10 @@ import path from 'node:path';
 import { loadConfig, saveConfig, type ProviderProtocol, type StoredConfig } from './config';
 import { MossLiveProxy } from './mossProxy';
 
-const PET_WIDTH = 360;
-const PET_HEIGHT = 490;
+const TOP_TEXT_WIDTH = 360;
+const TOP_TEXT_HEIGHT = 176;
+const PET_BODY_WIDTH = 360;
+const PET_BODY_HEIGHT = 340;
 const SETTINGS_WIDTH = 476;
 const SETTINGS_HEIGHT = 620;
 const SPLASH_SIZE = 210;
@@ -41,6 +43,7 @@ let isQuitting = false;
 let petShownOnce = false;
 let currentPetScale = 0.78;
 let petTopInteractive = false;
+let petQuickExprOpen = false;
 let mainIgnoreMouseState = true;
 let hitTestTimer: NodeJS.Timeout | null = null;
 let latestConnectionStatus: { state: string; detail?: string } = {
@@ -67,8 +70,8 @@ function clampScale(val: number): number {
 
 function getScaledPetSize(scale = currentPetScale): { width: number; height: number } {
   return {
-    width: Math.round(PET_WIDTH * scale),
-    height: Math.round(PET_HEIGHT * scale),
+    width: Math.max(TOP_TEXT_WIDTH, Math.round(PET_BODY_WIDTH * scale)),
+    height: TOP_TEXT_HEIGHT + Math.round(PET_BODY_HEIGHT * scale),
   };
 }
 
@@ -120,17 +123,34 @@ function startPetHitTestLoop(): void {
       return;
     }
 
-    // Convert window-local DIP coordinates back to unscaled 360x490 design space
-    // anchored at bottom-center (matching CSS transform-origin: center bottom)
+    // Top text area stays at fixed 1:1 scale so speech bubbles remain legible at any petScale
     const scale = currentPetScale || 0.78;
-    const ux = (lx - b.width / 2) / scale + PET_WIDTH / 2;
-    const uy = PET_HEIGHT - (b.height - ly) / scale;
+    const topLeft = (b.width - TOP_TEXT_WIDTH) / 2;
+    const inTopBubble =
+      petTopInteractive &&
+      ly >= 0 &&
+      ly <= TOP_TEXT_HEIGHT + 8 &&
+      lx >= topLeft &&
+      lx <= topLeft + TOP_TEXT_WIDTH;
 
-    const inDock = uy >= 360 && uy <= 490 && ux >= 0 && ux <= 360;
-    const inPet = uy >= 135 && uy <= 385 && ux >= 20 && ux <= 340;
-    const inTopBubble = petTopInteractive && uy >= 0 && uy <= 165 && ux >= 0 && ux <= 360;
+    // Convert window-local DIP coordinates back to unscaled 360x340 pet+dock stage
+    // anchored at bottom-center (matching CSS transform-origin: center bottom)
+    const ux = (lx - b.width / 2) / scale + PET_BODY_WIDTH / 2;
+    const uy = PET_BODY_HEIGHT - (b.height - ly) / scale;
 
-    setMainIgnoreMouse(!(inDock || inPet || inTopBubble));
+    const inPet = uy >= 0 && uy <= 262 && ux >= 20 && ux <= 340;
+    const inDock = uy >= 248 && uy <= PET_BODY_HEIGHT && ux >= 0 && ux <= PET_BODY_WIDTH;
+
+    const quickBottom = Math.round(86 * scale);
+    const quickLeft = (b.width - 324) / 2;
+    const inQuickExpr =
+      petQuickExprOpen &&
+      ly >= b.height - quickBottom - 104 &&
+      ly <= b.height - quickBottom + 8 &&
+      lx >= quickLeft &&
+      lx <= quickLeft + 324;
+
+    setMainIgnoreMouse(!(inDock || inPet || inTopBubble || inQuickExpr));
   }, 30);
 }
 
@@ -435,10 +455,11 @@ function createWindow(): void {
 }
 
 function computeSettingsPosition(): { x: number; y: number } {
+  const fallbackSz = getScaledPetSize(currentPetScale);
   const petBounds =
     mainWindow && !mainWindow.isDestroyed()
       ? mainWindow.getBounds()
-      : { x: 1200, y: 450, width: PET_WIDTH, height: PET_HEIGHT };
+      : { x: 1200, y: 450, width: fallbackSz.width, height: fallbackSz.height };
   const display = screen.getDisplayMatching(petBounds);
   const wa = display.workArea;
 
@@ -677,6 +698,10 @@ function registerIpc(): void {
     petTopInteractive = Boolean(active);
   });
 
+  ipcMain.on('window:set-quick-expr-open', (_e, open: boolean) => {
+    petQuickExprOpen = Boolean(open);
+  });
+
   // Main-process 60fps cursor-tracking drag: works reliably even when mainWindow has focusable:false
   // and locks exact width/height via setBounds so high-DPI Windows never grows the window.
   const stopDrag = (senderId: number) => {
@@ -765,7 +790,8 @@ function registerIpc(): void {
 
   ipcMain.handle('window:get-bounds', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
-      return { x: 0, y: 0, width: PET_WIDTH, height: PET_HEIGHT };
+      const sz = getScaledPetSize(currentPetScale);
+      return { x: 0, y: 0, width: sz.width, height: sz.height };
     }
     return mainWindow.getBounds();
   });

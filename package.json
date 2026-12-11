@@ -35,7 +35,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.2",
-    "electron": "^35.2.0",
+    "electron": "^37.10.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "wait-on": "^8.0.3"

@@ -19,6 +19,9 @@ const api = {
   setTopInteractive: (active: boolean) => {
     ipcRenderer.send('window:set-top-interactive', Boolean(active));
   },
+  setQuickExprInteractive: (open: boolean) => {
+    ipcRenderer.send('window:set-quick-expr-open', Boolean(open));
+  },
   startWindowDrag: () => {
     ipcRenderer.send('window:drag-start');
   },

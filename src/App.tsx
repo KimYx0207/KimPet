@@ -394,13 +394,13 @@ export const App: React.FC = () => {
     window.mosspuff?.setTopInteractive(hasTopOverlay);
   }, [hasTopOverlay]);
 
+  useEffect(() => {
+    window.mosspuff?.setQuickExprInteractive?.(quickExprOpen);
+  }, [quickExprOpen]);
+
   return (
     <div className="pet-viewport">
-      <div
-        className="pet-root pet-scale-stage"
-        style={{ transform: `translateX(-50%) scale(${petScale})` }}
-      >
-      {/* Top area: subtle toast & speech bubble */}
+      {/* Top text zone: stays unscaled (1:1) so subtitles & toasts stay crisp at any petScale */}
       <div className="top-stage">
         {statusToast && (
           <div className="status-pill" data-interactive="true">
@@ -434,138 +434,144 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Center hero: Devil / Angel / Classic Fluff Pet */}
-      <div className="pet-stage">
-        <FluffPetCanvas
-          theme={theme}
-          characterMode={modeOverride ?? config.characterMode ?? 'devil'}
-          bodyStyle={config.bodyStyle || 'fluff'}
-          expression={activeExpression}
-          connectionState={connectionState}
-          audioLevel={audioLevel}
-          isUserSpeaking={isUserSpeaking}
-          isVisionActive={cameraOn || screenOn}
-          onPetClick={() => {
-            flashExpression('beam', 1500);
-          }}
-          onPetDizzy={() => {
-            flashExpression('dizzy', 2400);
-            showToast('呜哇——被戳晕啦 @_@', 2000);
-          }}
-          onWheelScale={(delta) => {
-            void window.mosspuff?.stepPetScale(delta).then((s) => {
-              showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
-            });
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setQuickExprOpen((v) => !v);
-          }}
-          onHoverChange={setPetHovered}
-        />
-
-        {quickExprOpen && (
-          <div
-            className="quick-expr-bar"
-            data-interactive="true"
-            onMouseEnter={() => {
-              setDockHovered(true);
-            }}
-            onMouseLeave={() => setDockHovered(false)}
-          >
-            {QUICK_EXPRESSIONS.map((id) => {
-              const meta = EXPRESSION_RECIPES[id];
-              return (
-                <button
-                  key={id}
-                  className={`quick-expr-btn ${previewExpression === id ? 'active' : ''}`}
-                  onClick={() => {
-                    const next = previewExpression === id ? null : id;
-                    setPreviewExpression(next);
-                    window.mosspuff?.setPreviewExpression(next);
-                  }}
-                >
-                  {meta.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom minimalist dark-frosted capsule dock */}
+      {/* Scaled pet + dock stage anchored at bottom-center */}
       <div
-        className={`dock-wrap ${showDock ? 'visible' : ''}`}
-        data-interactive="true"
-        onMouseEnter={() => {
-          setDockHovered(true);
-        }}
-        onMouseLeave={() => setDockHovered(false)}
+        className="pet-body-stage"
+        style={{ transform: `translateX(-50%) scale(${petScale})` }}
       >
-        <div className="dock-pill">
-          <button
-            className={`dock-btn primary ${isLive ? 'live' : ''} ${connectionState === 'connecting' ? 'connecting' : ''} ${connectionState === 'paused' ? 'paused' : ''}`}
-            onClick={handleToggleConnection}
-            title={
-              isActiveOrConnecting
-                ? connectionState === 'connecting'
-                  ? '正在连接，点击取消'
-                  : '挂断'
-                : '连接语音通话'
-            }
-          >
-            {isActiveOrConnecting ? <PhoneOff size={15} /> : <Phone size={15} />}
-            <span className="dock-status-dot" />
-          </button>
-
-          <button
-            className={`dock-btn ${micMuted ? 'danger' : ''}`}
-            onClick={handleToggleMic}
-            disabled={!isLive}
-            title={micMuted ? '取消静音' : '静音麦克风'}
-          >
-            {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
-          </button>
-
-          <button
-            className={`dock-btn ${cameraOn ? 'active' : ''}`}
-            onClick={handleToggleCamera}
-            disabled={!isLive}
-            title={cameraOn ? '关闭摄像头' : '开启摄像头'}
-          >
-            {cameraOn ? <Camera size={15} /> : <CameraOff size={15} />}
-          </button>
-
-          <button
-            className={`dock-btn ${screenOn ? 'active' : ''}`}
-            onClick={handleToggleScreen}
-            disabled={!isLive}
-            title={screenOn ? '停止共享屏幕' : '共享屏幕'}
-          >
-            {screenOn ? <Monitor size={15} /> : <MonitorOff size={15} />}
-          </button>
-
-          <button
-            className={`dock-btn ${quickExprOpen || previewExpression ? 'active' : ''}`}
-            onClick={() => setQuickExprOpen((v) => !v)}
-            title="速切常用表情"
-          >
-            <Sparkles size={15} />
-          </button>
-
-          <button
-            className={`dock-btn ${settingsOpen ? 'active' : ''}`}
-            onClick={() => {
-              setQuickExprOpen(false);
-              window.mosspuff?.toggleSettingsWindow();
+        <div className="pet-stage">
+          <FluffPetCanvas
+            theme={theme}
+            characterMode={modeOverride ?? config.characterMode ?? 'devil'}
+            bodyStyle={config.bodyStyle || 'fluff'}
+            expression={activeExpression}
+            connectionState={connectionState}
+            audioLevel={audioLevel}
+            isUserSpeaking={isUserSpeaking}
+            isVisionActive={cameraOn || screenOn}
+            onPetClick={() => {
+              flashExpression('beam', 1500);
             }}
-            title="打开侧边设置窗"
-          >
-            <Settings size={15} />
-          </button>
+            onPetDizzy={() => {
+              flashExpression('dizzy', 2400);
+              showToast('呜哇——被戳晕啦 @_@', 2000);
+            }}
+            onWheelScale={(delta) => {
+              void window.mosspuff?.stepPetScale(delta).then((s) => {
+                showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
+              });
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setQuickExprOpen((v) => !v);
+            }}
+            onHoverChange={setPetHovered}
+          />
+        </div>
+
+        {/* Bottom minimalist dark-frosted capsule dock */}
+        <div
+          className={`dock-wrap ${showDock ? 'visible' : ''}`}
+          data-interactive="true"
+          onMouseEnter={() => {
+            setDockHovered(true);
+          }}
+          onMouseLeave={() => setDockHovered(false)}
+        >
+          <div className="dock-pill">
+            <button
+              className={`dock-btn primary ${isLive ? 'live' : ''} ${connectionState === 'connecting' ? 'connecting' : ''} ${connectionState === 'paused' ? 'paused' : ''}`}
+              onClick={handleToggleConnection}
+              title={
+                isActiveOrConnecting
+                  ? connectionState === 'connecting'
+                    ? '正在连接，点击取消'
+                    : '挂断'
+                  : '连接语音通话'
+              }
+            >
+              {isActiveOrConnecting ? <PhoneOff size={15} /> : <Phone size={15} />}
+              <span className="dock-status-dot" />
+            </button>
+
+            <button
+              className={`dock-btn ${micMuted ? 'danger' : ''}`}
+              onClick={handleToggleMic}
+              disabled={!isLive}
+              title={micMuted ? '取消静音' : '静音麦克风'}
+            >
+              {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
+            </button>
+
+            <button
+              className={`dock-btn ${cameraOn ? 'active' : ''}`}
+              onClick={handleToggleCamera}
+              disabled={!isLive}
+              title={cameraOn ? '关闭摄像头' : '开启摄像头'}
+            >
+              {cameraOn ? <Camera size={15} /> : <CameraOff size={15} />}
+            </button>
+
+            <button
+              className={`dock-btn ${screenOn ? 'active' : ''}`}
+              onClick={handleToggleScreen}
+              disabled={!isLive}
+              title={screenOn ? '停止共享屏幕' : '共享屏幕'}
+            >
+              {screenOn ? <Monitor size={15} /> : <MonitorOff size={15} />}
+            </button>
+
+            <button
+              className={`dock-btn ${quickExprOpen || previewExpression ? 'active' : ''}`}
+              onClick={() => setQuickExprOpen((v) => !v)}
+              title="速切常用表情"
+            >
+              <Sparkles size={15} />
+            </button>
+
+            <button
+              className={`dock-btn ${settingsOpen ? 'active' : ''}`}
+              onClick={() => {
+                setQuickExprOpen(false);
+                window.mosspuff?.toggleSettingsWindow();
+              }}
+              title="打开侧边设置窗"
+            >
+              <Settings size={15} />
+            </button>
+          </div>
         </div>
       </div>
-      </div>
+
+      {/* Unscaled 1:1 quick-expression picker so labels stay legible when pet is shrunk */}
+      {quickExprOpen && (
+        <div
+          className="quick-expr-bar"
+          style={{ bottom: `${Math.round(86 * petScale)}px` }}
+          data-interactive="true"
+          onMouseEnter={() => {
+            setDockHovered(true);
+          }}
+          onMouseLeave={() => setDockHovered(false)}
+        >
+          {QUICK_EXPRESSIONS.map((id) => {
+            const meta = EXPRESSION_RECIPES[id];
+            return (
+              <button
+                key={id}
+                className={`quick-expr-btn ${previewExpression === id ? 'active' : ''}`}
+                onClick={() => {
+                  const next = previewExpression === id ? null : id;
+                  setPreviewExpression(next);
+                  window.mosspuff?.setPreviewExpression(next);
+                }}
+              >
+                {meta.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
