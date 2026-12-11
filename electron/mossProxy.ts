@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import type { ProviderProtocol } from './config';
+import { PROVIDER_DEFINITIONS } from '../shared/providers';
 
 export interface RealtimeConnectOptions {
   apiKey: string;
@@ -7,20 +8,24 @@ export interface RealtimeConnectOptions {
   model?: string;
   protocol?: ProviderProtocol;
   user?: string;
+  connectionId?: string;
 }
 
 export interface MossProxyCallbacks {
-  onOpen: () => void;
-  onJson: (msg: Record<string, unknown>) => void;
-  onBinary: (data: Uint8Array) => void;
-  onClose: (code: number, reason: string) => void;
-  onError: (message: string) => void;
+  onOpen: (connectionId: string) => void;
+  onJson: (msg: Record<string, unknown>, connectionId: string) => void;
+  onBinary: (data: Uint8Array, connectionId: string) => void;
+  onClose: (code: number, reason: string, connectionId: string) => void;
+  onError: (message: string, connectionId: string) => void;
 }
 
-const DEFAULT_MOSS_WS_BASE = 'wss://api.mosi.cn/v1/realtime';
+export const TRANSPORT_BUFFER_LIMITS = Object.freeze({
+  videoSoftLimitBytes: 512 * 1024,
+  connectionHardLimitBytes: 2 * 1024 * 1024,
+});
 
 function normalizeWsUrl(rawBase: string, model: string, user?: string): string {
-  let clean = (rawBase || DEFAULT_MOSS_WS_BASE).trim();
+  let clean = rawBase.trim();
   if (clean.startsWith('https://')) {
     clean = 'wss://' + clean.slice('https://'.length);
   } else if (clean.startsWith('http://')) {
@@ -30,7 +35,7 @@ function normalizeWsUrl(rawBase: string, model: string, user?: string): string {
   }
 
   const url = new URL(clean);
-  if (model && !url.searchParams.has('model')) {
+  if (model) {
     url.searchParams.set('model', model);
   }
   if (user?.trim() && !url.searchParams.has('user')) {
@@ -44,6 +49,8 @@ export class MossLiveProxy {
   private closeTimer: NodeJS.Timeout | null = null;
   private closingGracefully = false;
   private protocol: ProviderProtocol = 'moss-live';
+  private connectionId = '';
+  private taggedMode = false;
   private readonly callbacks: MossProxyCallbacks;
 
   constructor(callbacks: MossProxyCallbacks) {
@@ -56,21 +63,26 @@ export class MossLiveProxy {
 
   public connect(options: RealtimeConnectOptions): void {
     this.forceClose();
+    const connectionId = options.connectionId ?? '';
+    this.connectionId = connectionId;
+    this.taggedMode = false;
 
     const apiKey = (options.apiKey || '').trim();
     if (!apiKey) {
-      this.callbacks.onError('请先填写当前接口的 API Key');
+      this.callbacks.onError('请先填写当前接口的 API Key', connectionId);
       return;
     }
 
     this.protocol = options.protocol || 'moss-live';
-    const model = (options.model || 'moss-live-1.1').trim();
+    const defaults = PROVIDER_DEFINITIONS[this.protocol];
+    if (!defaults) { this.callbacks.onError('不支持的实时协议', connectionId); return; }
+    const model = (options.model || defaults.defaultModel).trim();
     let wsUrl: string;
     try {
-      wsUrl = normalizeWsUrl(options.baseUrl || DEFAULT_MOSS_WS_BASE, model, options.user);
+      wsUrl = normalizeWsUrl(options.baseUrl || defaults.defaultBaseUrl, model, options.user);
     } catch (err) {
       this.callbacks.onError(
-        `Base URL 格式无效: ${err instanceof Error ? err.message : String(err)}`
+        `Base URL 格式无效: ${err instanceof Error ? err.message : String(err)}`, connectionId
       );
       return;
     }
@@ -78,21 +90,21 @@ export class MossLiveProxy {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
     };
-    if (this.protocol === 'openai-realtime') {
-      headers['OpenAI-Beta'] = 'realtime=v1';
-    }
 
     this.closingGracefully = false;
-    const socket = new WebSocket(wsUrl, {
-      headers,
-      handshakeTimeout: 15000,
-    });
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl, { headers, handshakeTimeout: 15000 });
+    } catch (error) {
+      this.callbacks.onError(`无法建立 WebSocket: ${error instanceof Error ? error.message : String(error)}`, connectionId);
+      return;
+    }
     socket.binaryType = 'nodebuffer';
     this.ws = socket;
 
     socket.on('open', () => {
       if (this.ws !== socket) return;
-      this.callbacks.onOpen();
+      this.callbacks.onOpen(connectionId);
     });
 
     socket.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
@@ -103,22 +115,19 @@ export class MossLiveProxy {
           : Array.isArray(data)
             ? Buffer.concat(data)
             : Buffer.from(data);
-        this.callbacks.onBinary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        this.callbacks.onBinary(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), connectionId);
         return;
       }
 
       try {
         const text = typeof data === 'string' ? data : data.toString('utf-8');
         const parsed = JSON.parse(text) as Record<string, unknown>;
-        this.callbacks.onJson(parsed);
+        this.callbacks.onJson(parsed, connectionId);
 
-        if (parsed.action === 'session.closed' && this.closeTimer) {
-          clearTimeout(this.closeTimer);
-          this.closeTimer = null;
-        }
+        if (this.ws === socket && parsed.action === 'session.closed' && this.closingGracefully) this.forceClose();
       } catch (err) {
         this.callbacks.onError(
-          `服务端 JSON 解析失败: ${err instanceof Error ? err.message : String(err)}`
+          `服务端 JSON 解析失败: ${err instanceof Error ? err.message : String(err)}`, connectionId
         );
       }
     });
@@ -127,18 +136,20 @@ export class MossLiveProxy {
       if (this.ws !== socket) return;
       let body = '';
       res.on('data', (chunk: Buffer) => {
-        body += chunk.toString('utf-8');
+        body = (body + chunk.toString('utf-8')).slice(0, 240);
       });
       res.on('end', () => {
+        if (this.ws !== socket) return;
         this.callbacks.onError(
-          `连接被拒绝 (HTTP ${res.statusCode ?? 'unknown'}): ${body.slice(0, 240) || res.statusMessage || '请检查 Base URL、模型 ID 或 API Key'}`
+          `连接被拒绝 (HTTP ${res.statusCode ?? 'unknown'}): ${body || res.statusMessage || '请检查 Base URL、模型 ID 或 API Key'}`, connectionId
         );
+        if (this.ws === socket) this.forceClose();
       });
     });
 
     socket.on('error', (err) => {
       if (this.ws !== socket) return;
-      this.callbacks.onError(`WebSocket 错误: ${err.message}`);
+      this.callbacks.onError(`WebSocket 错误: ${err.message}`, connectionId);
     });
 
     socket.on('close', (code, reasonBuf) => {
@@ -146,7 +157,7 @@ export class MossLiveProxy {
       this.clearCloseTimer();
       this.ws = null;
       this.closingGracefully = false;
-      this.callbacks.onClose(code, reasonBuf.toString('utf-8'));
+      this.callbacks.onClose(code, reasonBuf.toString('utf-8'), connectionId);
     });
   }
 
@@ -154,7 +165,10 @@ export class MossLiveProxy {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    this.ws.send(JSON.stringify(payload));
+    const text = JSON.stringify(payload);
+    if (!this.allowBufferedSend(Buffer.byteLength(text))) return false;
+    this.ws.send(text);
+    if (payload.action === 'media.mode') this.taggedMode = payload.binary_protocol === 'tagged-v1';
     return true;
   }
 
@@ -162,7 +176,9 @@ export class MossLiveProxy {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    if (this.ws.bufferedAmount > 512 * 1024) {
+    if (!this.allowBufferedSend(bytes.byteLength)) return false;
+    const isVideo = this.taggedMode && (bytes[0] === 0x05 || bytes[0] === 0x06);
+    if (isVideo && this.ws.bufferedAmount + bytes.byteLength > TRANSPORT_BUFFER_LIMITS.videoSoftLimitBytes) {
       return false;
     }
     const buf = Buffer.isBuffer(bytes)
@@ -170,6 +186,17 @@ export class MossLiveProxy {
       : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.ws.send(buf, { binary: true });
     return true;
+  }
+
+  private allowBufferedSend(nextBytes: number): boolean {
+    if (!this.ws) return false;
+    if (this.ws.bufferedAmount + nextBytes <= TRANSPORT_BUFFER_LIMITS.connectionHardLimitBytes) return true;
+    const connectionId = this.connectionId;
+    const message = '网络发送持续拥塞，已停止会话以避免语音丢失，请检查网络后重连';
+    this.forceClose();
+    this.callbacks.onError(message, connectionId);
+    this.callbacks.onClose(1013, message, connectionId);
+    return false;
   }
 
   public gracefulClose(): void {
@@ -204,9 +231,10 @@ export class MossLiveProxy {
       this.ws = null;
       try {
         sock.removeAllListeners();
-        if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
-          sock.close();
-        }
+        // ws reports an aborted CONNECTING handshake asynchronously. Keep an
+        // error listener after detaching user callbacks, including during quit.
+        sock.on('error', () => {});
+        if (sock.readyState !== WebSocket.CLOSED) sock.terminate();
       } catch {
         // ignore close errors
       }

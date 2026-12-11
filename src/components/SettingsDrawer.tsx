@@ -24,6 +24,11 @@ import type {
   VoiceInfo,
 } from '../types/electron';
 import { BUILTIN_VOICES, PET_THEMES } from '../config/presets';
+import { getActiveProvider } from '../../shared/config';
+import { PROVIDER_DEFINITIONS } from '../../shared/providers';
+import { useSettingsDraft } from '../application/useSettingsDraft';
+import { useAppUpdates } from '../application/useAppUpdates';
+import { UpdateNotice } from './UpdateNotice';
 import {
   ALL_EXPRESSIONS,
   EXPRESSION_GROUPS,
@@ -31,6 +36,7 @@ import {
 } from '../config/expressions';
 
 type TabKey = 'connect' | 'persona' | 'look';
+const SETTINGS_TABS: TabKey[] = ['connect', 'persona', 'look'];
 
 const SCENARIO_MODES: Array<{
   value: 'normal' | 'eager' | 'cautious';
@@ -92,50 +98,6 @@ function getApiKeyConsole(
   return null;
 }
 
-const DEFAULT_PROVIDERS: ApiProviderProfile[] = [
-  {
-    id: 'moss-live-default',
-    name: 'MOSS-Live',
-    protocol: 'moss-live',
-    baseUrl: 'wss://api.mosi.cn/v1/realtime',
-    apiKey: '',
-    model: 'moss-live-1.1',
-  },
-  {
-    id: 'openai-realtime-default',
-    name: 'OpenAI Realtime',
-    protocol: 'openai-realtime',
-    baseUrl: 'wss://api.openai.com/v1/realtime',
-    apiKey: '',
-    model: 'gpt-4o-realtime-preview',
-  },
-];
-
-const FALLBACK_CONFIG: StoredConfig = {
-  providers: DEFAULT_PROVIDERS,
-  activeProviderId: 'moss-live-default',
-  apiKey: '',
-  model: 'moss-live-1.1',
-  voiceId: '6c3152b1-1d4f-4e49-ade3-09f447712fec',
-  themeId: 'obsidian-fluff',
-  characterMode: 'devil',
-  customAvatarFile: '',
-  customAvatarShape: 'auto',
-  bodyStyle: 'fluff',
-  petScale: 0.78,
-  scenarioPreset: 'normal',
-  scenarioDescription: '个人书桌日常对话',
-  personaName: 'Mochi',
-  personaPrompt: '',
-  instructions: '',
-  replyLanguage: 'zh',
-  idleTimeoutS: 20,
-  wakePolicy: 'speech_and_vision',
-  showSubtitles: true,
-  alwaysOnTop: true,
-  autoLaunch: true,
-};
-
 const KimBrandBadge: React.FC<{ size?: number }> = ({ size = 22 }) => (
   <svg
     width={size}
@@ -161,7 +123,12 @@ const KimBrandBadge: React.FC<{ size?: number }> = ({ size = 22 }) => (
 );
 
 export const SettingsWindowApp: React.FC = () => {
-  const [config, setConfig] = useState<StoredConfig>(FALLBACK_CONFIG);
+  const settings = useSettingsDraft();
+  const updates = useAppUpdates();
+  const config = settings.config;
+  const providers = config.providers;
+  const activeProvider = getActiveProvider(config);
+  const capabilities = PROVIDER_DEFINITIONS[activeProvider.protocol];
   const [connStatus, setConnStatus] = useState<{ state: ConnectionState; detail?: string }>({
     state: 'disconnected',
     detail: '未连接',
@@ -179,39 +146,46 @@ export const SettingsWindowApp: React.FC = () => {
   const [selectedSource, setSelectedSource] = useState('');
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
   const [avatarNotice, setAvatarNotice] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [sourceNotice, setSourceNotice] = useState('');
+  const [sourceRefresh, setSourceRefresh] = useState(0);
+  const avatarBusyRef = useRef(false);
+  const connectPendingRef = useRef(false);
+  const voiceRequestRef = useRef(0);
 
   const dragRef = useRef({ dragging: false });
   const savedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!window.mosspuff) return;
-    window.mosspuff
-      .loadConfig()
-      .then((loaded) => setConfig(loaded))
-      .catch(() => {});
-
+    let current = true;
+    let avatarReceived = false;
+    let connectionReceived = false;
     window.mosspuff
       .loadCustomAvatar?.()
-      .then((res) => setCustomAvatarUrl(res?.dataUrl ?? null))
+      .then((res) => { if (current && !avatarReceived) setCustomAvatarUrl(res?.dataUrl ?? null); })
       .catch(() => {});
 
     window.mosspuff
       .getConnectionStatus()
-      .then((st) => setConnStatus(st))
+      .then((st) => { if (current && !connectionReceived) setConnStatus(st); })
       .catch(() => {});
 
-    const unsubCfg = window.mosspuff.onConfigChanged((next) => setConfig(next));
-    const unsubAvatar = window.mosspuff.onCustomAvatarChanged?.((url) =>
-      setCustomAvatarUrl(url)
-    );
+    const unsubAvatar = window.mosspuff.onCustomAvatarChanged?.((url) => {
+      avatarReceived = true;
+      setCustomAvatarUrl(url);
+    });
     const unsubExpr = window.mosspuff.onPreviewExpressionChanged((expr) =>
       setPreviewExpression(expr)
     );
-    const unsubConn = window.mosspuff.onConnectionStatusChanged((st) => setConnStatus(st));
+    const unsubConn = window.mosspuff.onConnectionStatusChanged((st) => {
+      connectionReceived = true;
+      setConnStatus(st);
+    });
     const unsubMic = window.mosspuff.onMicLevelChanged((lvl) => setMicLevel(lvl));
 
     return () => {
-      unsubCfg();
+      current = false;
       unsubAvatar?.();
       unsubExpr();
       unsubConn();
@@ -220,26 +194,32 @@ export const SettingsWindowApp: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (tab === 'persona' && window.mosspuff) {
-      window.mosspuff
-        .getScreenSources()
-        .then((list) => {
-          setScreenSources(list);
-          if (list.length > 0 && !selectedSource) {
-            setSelectedSource(list[0].id);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [tab, selectedSource]);
+    if (!settings.ready || tab !== 'persona' || !capabilities.supportsVideo || !window.mosspuff) return;
+    let current = true;
+    window.mosspuff.getScreenSources().then((list) => {
+      if (!current) return;
+      setScreenSources(list);
+      setSelectedSource((selected) => {
+        if (selected && !list.some((source) => source.id === selected)) {
+          setSourceNotice('原共享窗口已关闭，请重新选择画面后再共享');
+          return '';
+        }
+        return selected;
+      });
+    }).catch((error) => {
+      if (current) setSourceNotice(`读取共享画面失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+    return () => { current = false; };
+  }, [settings.ready, tab, sourceRefresh, capabilities.supportsVideo]);
 
-  const providers = config.providers?.length ? config.providers : DEFAULT_PROVIDERS;
-  const activeProvider =
-    providers.find((p) => p.id === config.activeProviderId) ?? providers[0];
+  useEffect(() => () => {
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    if (dragRef.current.dragging) window.mosspuff?.endWindowDrag();
+  }, []);
 
   const handleSave = (patch: Partial<StoredConfig>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
-    void window.mosspuff?.saveConfig(patch);
+    setSavedFeedback(false);
+    void settings.savePatch(patch);
   };
 
   const updateActiveProviderLocal = (patch: Partial<ApiProviderProfile>, persistNow = false) => {
@@ -253,10 +233,9 @@ export const SettingsWindowApp: React.FC = () => {
       apiKey: nextActive.apiKey,
       model: nextActive.model,
     };
-    setConfig((prev) => ({ ...prev, ...nextPatch }));
-    if (persistNow) {
-      void window.mosspuff?.saveConfig(nextPatch);
-    }
+    setSavedFeedback(false);
+    if (persistNow) void settings.savePatch(nextPatch);
+    else settings.update(nextPatch);
   };
 
   const handleAddProvider = () => {
@@ -265,9 +244,9 @@ export const SettingsWindowApp: React.FC = () => {
       id,
       name: `自定义接口 ${providers.length + 1}`,
       protocol: 'openai-realtime',
-      baseUrl: 'wss://api.openai.com/v1/realtime',
+      baseUrl: PROVIDER_DEFINITIONS['openai-realtime'].defaultBaseUrl,
       apiKey: '',
-      model: 'gpt-4o-realtime-preview',
+      model: PROVIDER_DEFINITIONS['openai-realtime'].defaultModel,
     };
     const nextProviders = [...providers, newItem];
     handleSave({
@@ -281,7 +260,7 @@ export const SettingsWindowApp: React.FC = () => {
   const handleDeleteProvider = (id: string) => {
     if (providers.length <= 1) return;
     const remaining = providers.filter((p) => p.id !== id);
-    const nextActive = remaining[0];
+    const nextActive = remaining.find((p) => p.id === activeProvider.id) ?? remaining[0];
     handleSave({
       providers: remaining,
       activeProviderId: nextActive.id,
@@ -300,18 +279,12 @@ export const SettingsWindowApp: React.FC = () => {
     }));
     const active =
       cleanedProviders.find((p) => p.id === activeProvider.id) ?? cleanedProviders[0];
-    const next: StoredConfig = {
-      ...config,
-      providers: cleanedProviders,
-      activeProviderId: active.id,
-      apiKey: active.apiKey,
-      model: active.model,
-    };
-    setConfig(next);
-    await window.mosspuff?.saveConfig(next);
+    settings.update({ providers: cleanedProviders, activeProviderId: active.id });
+    if (!await settings.save()) return false;
     setSavedFeedback(true);
     if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
     savedTimerRef.current = window.setTimeout(() => setSavedFeedback(false), 1800);
+    return true;
   };
 
   const handleSaveAndConnect = async () => {
@@ -332,9 +305,15 @@ export const SettingsWindowApp: React.FC = () => {
       return;
     }
 
-    await handleExplicitSave();
-    setConnStatus({ state: 'connecting', detail: `正在连接 ${activeProvider.name}…` });
-    window.mosspuff?.requestConnect();
+    if (connectPendingRef.current || settings.saving || !settings.ready) return;
+    connectPendingRef.current = true;
+    try {
+      if (!await handleExplicitSave()) return;
+      setConnStatus({ state: 'connecting', detail: `正在连接 ${activeProvider.name}…` });
+      window.mosspuff?.requestConnect();
+    } finally {
+      connectPendingRef.current = false;
+    }
   };
 
   const handleSelectExpr = (expr: PetExpression | null) => {
@@ -342,36 +321,39 @@ export const SettingsWindowApp: React.FC = () => {
     window.mosspuff?.setPreviewExpression(expr);
   };
 
+  useEffect(() => {
+    voiceRequestRef.current += 1;
+    setVoices(BUILTIN_VOICES);
+    setVoiceNotice('');
+    setLoadingVoices(false);
+  }, [activeProvider.id]);
+
   const handleFetchVoices = async () => {
     if (!activeProvider.apiKey.trim()) {
       setVoiceNotice('请先填写当前接口 API Key');
       return;
     }
+    const request = ++voiceRequestRef.current;
     setLoadingVoices(true);
     setVoiceNotice('');
     try {
-      const res = await window.mosspuff.fetchVoices(
-        activeProvider.apiKey.trim(),
-        activeProvider.baseUrl.trim()
-      );
+      const res = await window.mosspuff.fetchVoices(activeProvider.apiKey.trim(), activeProvider.baseUrl.trim());
+      if (request !== voiceRequestRef.current) return;
       if (res.ok && res.voices.length > 0) {
         const merged = [...BUILTIN_VOICES];
-        for (const v of res.voices) {
-          if (!merged.some((m) => m.id === v.id)) {
-            merged.push(v);
-          }
-        }
+        for (const voice of res.voices) if (!merged.some((item) => item.id === voice.id)) merged.push(voice);
         setVoices(merged);
         setVoiceNotice(`已同步 ${res.voices.length} 个音色`);
-      } else {
-        setVoiceNotice(res.error || '未获取到额外音色');
-      }
+      } else setVoiceNotice(res.error || '未获取到额外音色');
+    } catch (error) {
+      if (request === voiceRequestRef.current) setVoiceNotice(`同步失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      setLoadingVoices(false);
+      if (request === voiceRequestRef.current) setLoadingVoices(false);
     }
   };
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { dragging: true };
@@ -385,9 +367,22 @@ export const SettingsWindowApp: React.FC = () => {
 
   const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current.dragging) return;
-    e.currentTarget.releasePointerCapture(e.pointerId);
     dragRef.current.dragging = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     window.mosspuff?.endWindowDrag();
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const current = SETTINGS_TABS.indexOf(tab);
+    let next: TabKey;
+    if (event.key === 'ArrowRight') next = SETTINGS_TABS[(current + 1) % SETTINGS_TABS.length];
+    else if (event.key === 'ArrowLeft') next = SETTINGS_TABS[(current + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length];
+    else if (event.key === 'Home') next = SETTINGS_TABS[0];
+    else if (event.key === 'End') next = SETTINGS_TABS[SETTINGS_TABS.length - 1];
+    else return;
+    event.preventDefault();
+    setTab(next);
+    event.currentTarget.querySelector<HTMLButtonElement>(`#settings-tab-${next}`)?.focus();
   };
 
   const groupExpressions = ALL_EXPRESSIONS.filter((e) => e.group === exprGroup);
@@ -396,24 +391,43 @@ export const SettingsWindowApp: React.FC = () => {
     connStatus.state === 'paused' ||
     connStatus.state === 'connecting';
   const handlePickCustomAvatar = async () => {
+    if (avatarBusyRef.current) return;
+    avatarBusyRef.current = true;
+    setAvatarBusy(true);
     setAvatarNotice('');
-    const res = await window.mosspuff?.pickCustomAvatar?.();
-    if (!res || res.canceled) return;
-    if (!res.ok) {
-      setAvatarNotice(res.error || '导入图片失败');
-      return;
-    }
-    if (res.dataUrl) {
+    try {
+      const res = await window.mosspuff.pickCustomAvatar();
+      if (res.canceled) return;
+      if (!res.ok || !res.dataUrl) {
+        setAvatarNotice(res.error || '导入图片失败，原形象已保留');
+        return;
+      }
       setCustomAvatarUrl(res.dataUrl);
+      setAvatarNotice('已切换为自定义形象');
+    } catch (error) {
+      setAvatarNotice(`导入图片失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      avatarBusyRef.current = false;
+      setAvatarBusy(false);
     }
-    setAvatarNotice('已切换为自定义形象');
   };
 
   const handleClearCustomAvatar = async () => {
+    if (avatarBusyRef.current) return;
+    avatarBusyRef.current = true;
+    setAvatarBusy(true);
     setAvatarNotice('');
-    await window.mosspuff?.clearCustomAvatar?.();
-    setCustomAvatarUrl(null);
-    setAvatarNotice('已清除自定义形象');
+    try {
+      const result = await window.mosspuff.clearCustomAvatar();
+      if (!result.ok) throw new Error('清除未完成，请重试');
+      setCustomAvatarUrl(null);
+      setAvatarNotice('已清除自定义形象');
+    } catch (error) {
+      setAvatarNotice(`清除失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      avatarBusyRef.current = false;
+      setAvatarBusy(false);
+    }
   };
 
   const apiKeyConsole = getApiKeyConsole(activeProvider);
@@ -421,13 +435,19 @@ export const SettingsWindowApp: React.FC = () => {
   const scalePercent = Math.round((config.petScale ?? 0.78) * 100);
 
   return (
-    <div className="settings-window-shell">
+    <div className="settings-window-shell" onKeyDown={(event) => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) window.mosspuff?.closeSettingsWindow();
+    }}>
       <div className="settings-card-full">
         <div
           className="settings-header draggable-header"
           onPointerDown={handleHeaderPointerDown}
           onPointerMove={handleHeaderPointerMove}
           onPointerUp={handleHeaderPointerUp}
+          onPointerCancel={handleHeaderPointerUp}
+          onLostPointerCapture={() => {
+            if (dragRef.current.dragging) { dragRef.current.dragging = false; window.mosspuff?.endWindowDrag(); }
+          }}
         >
           <div className="brand-header-group">
             <KimBrandBadge size={22} />
@@ -442,28 +462,49 @@ export const SettingsWindowApp: React.FC = () => {
           </button>
         </div>
 
-        <div className="settings-tabs">
+        <div className="settings-tabs" role="tablist" aria-label="设置分类" onKeyDown={handleTabKeyDown}>
           <button
             className={`tab-btn ${tab === 'connect' ? 'active' : ''}`}
+            role="tab"
+            id="settings-tab-connect"
+            aria-selected={tab === 'connect'}
+            aria-controls="settings-panel"
+            tabIndex={tab === 'connect' ? 0 : -1}
             onClick={() => setTab('connect')}
           >
             接口与连接
           </button>
           <button
             className={`tab-btn ${tab === 'persona' ? 'active' : ''}`}
+            role="tab"
+            id="settings-tab-persona"
+            aria-selected={tab === 'persona'}
+            aria-controls="settings-panel"
+            tabIndex={tab === 'persona' ? 0 : -1}
             onClick={() => setTab('persona')}
           >
             人设与待机
           </button>
           <button
             className={`tab-btn ${tab === 'look' ? 'active' : ''}`}
+            role="tab"
+            id="settings-tab-look"
+            aria-selected={tab === 'look'}
+            aria-controls="settings-panel"
+            tabIndex={tab === 'look' ? 0 : -1}
             onClick={() => setTab('look')}
           >
             外观与表情
           </button>
         </div>
 
-        <div className="settings-body-full">
+        <div className="settings-save-status" role={settings.error ? 'alert' : 'status'} aria-live="polite">
+          <span>{settings.error || (settings.loading ? '正在读取配置…' : settings.saving ? '正在保存…' : settings.dirty ? '有修改尚未保存' : '配置已保存至本机')}</span>
+          {!settings.ready && !settings.loading && <button className="link-btn" onClick={() => void settings.reload()}>重新读取</button>}
+          {settings.ready && settings.error && <button className="link-btn" onClick={() => void settings.save()}>重试保存</button>}
+        </div>
+        {avatarNotice && <div className="settings-save-status" role="status">{avatarNotice}</div>}
+        <fieldset className="settings-body-full" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} disabled={!settings.ready} aria-busy={settings.loading}>
           {tab === 'connect' && (
             <div className="form-stack-lg">
               {/* Multi-provider profile selector + Add custom API */}
@@ -479,19 +520,16 @@ export const SettingsWindowApp: React.FC = () => {
                     <div
                       key={p.id}
                       className={`provider-pill ${p.id === activeProvider.id ? 'active' : ''}`}
-                      onClick={() =>
-                        handleSave({
-                          activeProviderId: p.id,
-                          apiKey: p.apiKey,
-                          model: p.model,
-                        })
-                      }
                     >
-                      <span>{p.name}</span>
+                      <button type="button" className="provider-select-btn" aria-pressed={p.id === activeProvider.id}
+                        onClick={() => handleSave({ activeProviderId: p.id })}>
+                        <span>{p.name}</span>
+                      </button>
                       {providers.length > 1 && (
                         <button
                           className="provider-del-btn"
-                          title="删除此接口"
+                          title={`删除接口 ${p.name}`}
+                          aria-label={`删除接口 ${p.name}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleDeleteProvider(p.id);
@@ -503,21 +541,24 @@ export const SettingsWindowApp: React.FC = () => {
                     </div>
                   ))}
                 </div>
+                {isLiveOrConnecting && <span className="field-hint" role="status">接口切换将在重新连接后生效</span>}
               </div>
 
               <div className="field-row">
                 <div className="field flex-1">
-                  <label>接口名称</label>
+                  <label htmlFor="provider-name">接口名称</label>
                   <input
                     type="text"
+                    id="provider-name"
                     value={activeProvider.name}
                     placeholder="例如：MOSS-Live / 我的中转站"
                     onChange={(e) => updateActiveProviderLocal({ name: e.target.value })}
                   />
                 </div>
                 <div className="field" style={{ width: 162 }}>
-                  <label>实时协议</label>
+                  <label htmlFor="provider-protocol">实时协议</label>
                   <select
+                    id="provider-protocol"
                     value={activeProvider.protocol}
                     onChange={(e) =>
                       updateActiveProviderLocal(
@@ -528,15 +569,16 @@ export const SettingsWindowApp: React.FC = () => {
                   >
                     <option value="moss-live">MOSS-Live 全双工</option>
                     <option value="openai-realtime">OpenAI Realtime</option>
-                    <option value="custom-ws">自定义 WebSocket</option>
+                    <option value="custom-ws">自定义 MOSS 兼容接口</option>
                   </select>
                 </div>
               </div>
 
               <div className="field">
-                <label>Base URL（实时接口地址）</label>
+                <label htmlFor="provider-url">Base URL（实时接口地址）</label>
                 <input
                   type="text"
+                  id="provider-url"
                   value={activeProvider.baseUrl}
                   placeholder="wss://api.mosi.cn/v1/realtime 或自定义中转地址"
                   onChange={(e) => updateActiveProviderLocal({ baseUrl: e.target.value })}
@@ -546,7 +588,7 @@ export const SettingsWindowApp: React.FC = () => {
               <div className="field-row">
                 <div className="field flex-1">
                   <div className="field-label-row">
-                    <label>API Key</label>
+                    <label htmlFor="provider-key">API Key</label>
                     {apiKeyConsole && (
                       <button
                         type="button"
@@ -562,8 +604,9 @@ export const SettingsWindowApp: React.FC = () => {
                   <div className="input-with-icon">
                     <input
                       type={showKey ? 'text' : 'password'}
+                      id="provider-key"
                       value={activeProvider.apiKey}
-                      placeholder="仅保存于本机"
+                      placeholder="输入当前接口的 API Key"
                       onChange={(e) => updateActiveProviderLocal({ apiKey: e.target.value })}
                     />
                     <button
@@ -574,11 +617,13 @@ export const SettingsWindowApp: React.FC = () => {
                       {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
                   </div>
+                  <span className="field-hint">连接时会发送给上方 Base URL 对应的服务，请确认地址可信。</span>
                 </div>
                 <div className="field" style={{ width: 152 }}>
-                  <label>模型 ID</label>
+                  <label htmlFor="provider-model">模型 ID</label>
                   <input
                     type="text"
+                    id="provider-model"
                     value={activeProvider.model}
                     placeholder="moss-live-1.1"
                     onChange={(e) => updateActiveProviderLocal({ model: e.target.value })}
@@ -587,13 +632,14 @@ export const SettingsWindowApp: React.FC = () => {
               </div>
 
               <div className="action-bar-row">
-                <button className="btn-secondary" onClick={handleExplicitSave}>
+                <button className="btn-secondary" onClick={handleExplicitSave} disabled={settings.saving}>
                   {savedFeedback ? <Check size={14} /> : <Save size={14} />}
-                  <span>{savedFeedback ? '已保存' : '保存配置'}</span>
+                  <span>{settings.saving ? '保存中…' : savedFeedback ? '已保存' : '保存配置'}</span>
                 </button>
                 <button
                   className={`btn-primary ${isLiveOrConnecting ? 'danger' : ''}`}
                   onClick={handleSaveAndConnect}
+                  disabled={settings.saving && !isLiveOrConnecting}
                 >
                   {isLiveOrConnecting ? <PhoneOff size={14} /> : <Phone size={14} />}
                   <span>
@@ -606,7 +652,7 @@ export const SettingsWindowApp: React.FC = () => {
                 </button>
               </div>
 
-              <div className={`conn-banner state-${connStatus.state}`}>
+              <div className={`conn-banner state-${connStatus.state}`} role="status" aria-live="polite">
                 <span className="conn-dot" />
                 <span className="conn-text">
                   {connStatus.detail ||
@@ -644,17 +690,18 @@ export const SettingsWindowApp: React.FC = () => {
 
               <div className="field-row">
                 <div className="field flex-1">
-                  <label>场景说明（选填）</label>
+                  <label htmlFor="scenario-description">场景说明（选填）</label>
                   <input
                     type="text"
+                    id="scenario-description"
                     value={config.scenarioDescription}
                     placeholder="如：个人书房对话、桌面监督"
                     onChange={(e) => handleSave({ scenarioDescription: e.target.value })}
                   />
                 </div>
-                <div className="field" style={{ width: 175 }}>
+                {capabilities.supportsVoiceCatalog && <div className="field" style={{ width: 175 }}>
                   <div className="field-label-row">
-                    <label>语音音色</label>
+                    <label htmlFor="voice-id">语音音色</label>
                     <button
                       className="link-btn"
                       onClick={handleFetchVoices}
@@ -665,6 +712,7 @@ export const SettingsWindowApp: React.FC = () => {
                     </button>
                   </div>
                   <select
+                    id="voice-id"
                     value={config.voiceId}
                     onChange={(e) => handleSave({ voiceId: e.target.value })}
                   >
@@ -674,8 +722,17 @@ export const SettingsWindowApp: React.FC = () => {
                       </option>
                     ))}
                   </select>
-                </div>
+                </div>}
               </div>
+              {!capabilities.supportsVoiceCatalog && <div className="hint-text">当前接口使用模型默认音色。</div>}
+              {activeProvider.protocol !== 'openai-realtime' && <div className="field">
+                <label className="checkbox-label" htmlFor="interrupt-on-speech">
+                  <input id="interrupt-on-speech" type="checkbox" checked={config.interruptOnSpeech}
+                    onChange={(event) => handleSave({ interruptOnSpeech: event.target.checked })} />
+                  检测到我说话就打断
+                </label>
+                <span className="field-hint">开启后，检测到你说话会立即停止当前回复；关闭后，由语音服务判断是否打断。</span>
+              </div>}
               {voiceNotice && <div className="hint-text">{voiceNotice}</div>}
             </div>
           )}
@@ -684,16 +741,18 @@ export const SettingsWindowApp: React.FC = () => {
             <div className="form-stack-lg">
               <div className="field-row">
                 <div className="field flex-1">
-                  <label>名称</label>
+                  <label htmlFor="persona-name">名称</label>
                   <input
                     type="text"
+                    id="persona-name"
                     value={config.personaName}
                     onChange={(e) => handleSave({ personaName: e.target.value })}
                   />
                 </div>
                 <div className="field flex-1">
-                  <label>回复语言</label>
+                  <label htmlFor="reply-language">回复语言</label>
                   <select
+                    id="reply-language"
                     value={config.replyLanguage}
                     onChange={(e) => handleSave({ replyLanguage: e.target.value })}
                   >
@@ -706,18 +765,20 @@ export const SettingsWindowApp: React.FC = () => {
               </div>
 
               <div className="field">
-                <label>角色人设</label>
+                <label htmlFor="persona-prompt">角色人设</label>
                 <textarea
                   rows={4}
-                  value={config.personaPrompt}
+                  id="persona-prompt"
+                    value={config.personaPrompt}
                   onChange={(e) => handleSave({ personaPrompt: e.target.value })}
                 />
               </div>
 
               <div className="field">
-                <label>互动与视觉提醒规则</label>
+                <label htmlFor="persona-instructions">互动与视觉提醒规则</label>
                 <textarea
                   rows={3}
+                  id="persona-instructions"
                   value={config.instructions}
                   onChange={(e) => handleSave({ instructions: e.target.value })}
                 />
@@ -725,11 +786,12 @@ export const SettingsWindowApp: React.FC = () => {
 
               <div className="field-row">
                 <div className="field flex-1">
-                  <label>自动待机（秒，0 为关闭）</label>
+                  <label htmlFor="idle-timeout">自动待机（秒，0 为关闭）</label>
                   <input
                     type="number"
                     min={0}
                     max={60}
+                    id="idle-timeout"
                     value={config.idleTimeoutS}
                     onChange={(e) =>
                       handleSave({
@@ -739,8 +801,9 @@ export const SettingsWindowApp: React.FC = () => {
                   />
                 </div>
                 <div className="field flex-1">
-                  <label>唤醒方式</label>
+                  <label htmlFor="wake-policy">唤醒方式</label>
                   <select
+                    id="wake-policy"
                     value={config.wakePolicy}
                     onChange={(e) =>
                       handleSave({
@@ -755,22 +818,35 @@ export const SettingsWindowApp: React.FC = () => {
                 </div>
               </div>
 
-              {screenSources.length > 0 && (
+              {capabilities.supportsVideo && (
                 <div className="field">
-                  <label>共享屏幕画面源</label>
+                  <div className="field-label-row">
+                    <label htmlFor="screen-source">下次共享使用的画面源</label>
+                    <button className="link-btn" onClick={() => setSourceRefresh((value) => value + 1)}>刷新画面列表</button>
+                  </div>
                   <select
+                    id="screen-source"
                     value={selectedSource}
                     onChange={(e) => {
-                      setSelectedSource(e.target.value);
-                      void window.mosspuff?.setPreferredScreenSource(e.target.value);
+                      const next = e.target.value;
+                      const previous = selectedSource;
+                      setSelectedSource(next);
+                      void window.mosspuff.setPreferredScreenSource(next).then(() => {
+                        setSourceNotice('选择已保存，将在下次开启共享时使用');
+                      }).catch((error) => {
+                        setSelectedSource(previous);
+                        setSourceNotice(`选择失败：${error instanceof Error ? error.message : String(error)}`);
+                      });
                     }}
                   >
+                    <option value="" disabled>{sourceNotice.includes('已关闭') ? '请重新选择共享画面' : '系统默认显示器（尚未指定）'}</option>
                     {screenSources.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
                     ))}
                   </select>
+                  {sourceNotice && <span className="field-hint" role="status">{sourceNotice}</span>}
                 </div>
               )}
 
@@ -789,7 +865,6 @@ export const SettingsWindowApp: React.FC = () => {
                     checked={config.alwaysOnTop}
                     onChange={(e) => {
                       handleSave({ alwaysOnTop: e.target.checked });
-                      window.mosspuff?.setAlwaysOnTop(e.target.checked);
                     }}
                   />
                   窗口置顶
@@ -811,7 +886,7 @@ export const SettingsWindowApp: React.FC = () => {
               {/* Overall Scale Control */}
               <div className="field">
                 <div className="field-label-row">
-                  <label>毛球缩放大小（滚轮可调，文字区保持清晰原尺寸）</label>
+                  <label htmlFor="pet-scale">毛球缩放大小（滚轮可调，文字区保持清晰原尺寸）</label>
                   <span className="scale-value">{scalePercent}%</span>
                 </div>
                 <div className="scale-control-row">
@@ -821,6 +896,7 @@ export const SettingsWindowApp: React.FC = () => {
                     min={50}
                     max={140}
                     step={2}
+                    id="pet-scale"
                     value={scalePercent}
                     onChange={(e) => handleSave({ petScale: Number(e.target.value) / 100 })}
                   />
@@ -866,7 +942,7 @@ export const SettingsWindowApp: React.FC = () => {
                       className={`custom-avatar-thumb shape-${config.customAvatarShape === 'circle' ? 'circle' : 'auto'}`}
                     >
                       {customAvatarUrl ? (
-                        <img src={customAvatarUrl} alt="自定义形象预览" draggable={false} />
+                        <img src={customAvatarUrl} alt="自定义形象预览" draggable={false} onError={() => { setCustomAvatarUrl(null); setAvatarNotice('图片无法显示，请重新导入有效图片'); }} />
                       ) : (
                         <ImagePlus size={22} />
                       )}
@@ -877,6 +953,7 @@ export const SettingsWindowApp: React.FC = () => {
                           type="button"
                           className="btn-secondary btn-compact"
                           onClick={handlePickCustomAvatar}
+                          disabled={avatarBusy}
                         >
                           <Upload size={13} />
                           <span>{customAvatarUrl ? '更换图片 / 动图' : '选择图片 / 动图'}</span>
@@ -886,6 +963,7 @@ export const SettingsWindowApp: React.FC = () => {
                             type="button"
                             className="btn-ghost-danger"
                             onClick={handleClearCustomAvatar}
+                            disabled={avatarBusy}
                           >
                             <Trash2 size={12} />
                             <span>清除</span>
@@ -911,7 +989,6 @@ export const SettingsWindowApp: React.FC = () => {
                       <span className="field-hint">
                         支持 PNG / WebP / GIF / JPG（≤ 8MB），推荐透明背景 PNG 或动图 GIF；自带呼吸悬浮与语音律动。
                       </span>
-                      {avatarNotice && <span className="voice-notice">{avatarNotice}</span>}
                     </div>
                   </div>
                 </div>
@@ -964,7 +1041,7 @@ export const SettingsWindowApp: React.FC = () => {
               {config.characterMode !== 'custom' && (
                 <div className="field">
                   <div className="field-label-row">
-                    <label>30 套发光表情（点击预览，对话时 AI 也会自动切换）</label>
+                    <label>{ALL_EXPRESSIONS.length} 套发光表情（点击预览，对话时 AI 也会自动切换）</label>
                     {previewExpression && (
                       <button className="link-btn" onClick={() => handleSelectExpr(null)}>
                         恢复自动
@@ -1002,7 +1079,8 @@ export const SettingsWindowApp: React.FC = () => {
               )}
             </div>
           )}
-        </div>
+        </fieldset>
+        <div className="settings-update-section"><UpdateNotice status={updates.status} busy={updates.busy} retryAction={updates.retryAction} run={updates.run} /></div>
 
         <div className="settings-footer">
           <KimBrandBadge size={16} />

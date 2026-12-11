@@ -1,17 +1,16 @@
-import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import type { StoredConfig } from './config';
+import { contextBridge, ipcRenderer } from 'electron';
+import type { StoredConfig, VoiceInfo, ScreenSourceInfo, MossPuffApi, PetExpression, ConnectionState, ProviderProtocol, AppUpdateStatus } from '../shared/contracts';
 
-export interface VoiceInfo {
-  id: string;
-  name: string;
+let activeConnectionId: string | null = null;
+function onTransport<T>(channel: string, callback: (data: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, envelope: { connectionId: string; data: T }) => {
+    if (activeConnectionId && envelope?.connectionId === activeConnectionId) callback(envelope.data);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
 }
 
-export interface ScreenSourceInfo {
-  id: string;
-  name: string;
-}
-
-const api = {
+const api: MossPuffApi = {
   // Window control (DPI-safe drag with locked dimensions)
   setIgnoreMouseEvents: (ignore: boolean) => {
     ipcRenderer.send('window:set-ignore-mouse', ignore);
@@ -31,18 +30,11 @@ const api = {
   endWindowDrag: () => {
     ipcRenderer.send('window:drag-end');
   },
-  setZoomFactor: (factor: number) => {
-    const clamped = Math.max(0.5, Math.min(1.4, Number(factor) || 0.78));
-    webFrame.setZoomFactor(clamped);
-  },
   stepPetScale: (delta: number): Promise<number> => {
     return ipcRenderer.invoke('pet:step-scale', delta);
   },
   notifyRendererReady: () => {
     ipcRenderer.send('app:renderer-ready');
-  },
-  setAlwaysOnTop: (flag: boolean) => {
-    ipcRenderer.send('window:set-always-on-top', flag);
   },
   getCursorScreenPoint: (): Promise<{ x: number; y: number }> => {
     return ipcRenderer.invoke('window:get-cursor');
@@ -58,6 +50,22 @@ const api = {
   },
   openExternal: (url: string) => {
     ipcRenderer.send('app:open-external', url);
+  },
+  showPetContextMenu: () => ipcRenderer.send('pet:context-menu'),
+  getWindowVisibility: () => ipcRenderer.invoke('window:get-visibility'),
+  onWindowVisibilityChanged: cb => {
+    const handler = (_e: Electron.IpcRendererEvent, visible: boolean) => cb(visible);
+    ipcRenderer.on('window:visibility-changed', handler);
+    return () => ipcRenderer.removeListener('window:visibility-changed', handler);
+  },
+  getUpdateStatus: () => ipcRenderer.invoke('update:get-status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdateStatusChanged: cb => {
+    const handler = (_e: Electron.IpcRendererEvent, status: AppUpdateStatus) => cb(status);
+    ipcRenderer.on('update:status-changed', handler);
+    return () => ipcRenderer.removeListener('update:status-changed', handler);
   },
 
   // Side settings window
@@ -97,11 +105,11 @@ const api = {
     ipcRenderer.on('avatar:changed', handler);
     return () => ipcRenderer.removeListener('avatar:changed', handler);
   },
-  setPreviewExpression: (expr: string | null) => {
+  setPreviewExpression: (expr: PetExpression | null) => {
     ipcRenderer.send('pet:set-preview-expr', expr);
   },
-  onPreviewExpressionChanged: (cb: (expr: string | null) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, expr: string | null) => cb(expr);
+  onPreviewExpressionChanged: (cb: (expr: PetExpression | null) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, expr: PetExpression | null) => cb(expr);
     ipcRenderer.on('pet:preview-expr-changed', handler);
     return () => ipcRenderer.removeListener('pet:preview-expr-changed', handler);
   },
@@ -119,15 +127,15 @@ const api = {
     ipcRenderer.on('pet:connect-command', handler);
     return () => ipcRenderer.removeListener('pet:connect-command', handler);
   },
-  reportConnectionStatus: (status: { state: string; detail?: string }) => {
+  reportConnectionStatus: (status: { state: ConnectionState; detail?: string }) => {
     ipcRenderer.send('pet:report-connection-status', status);
   },
-  getConnectionStatus: (): Promise<{ state: string; detail?: string }> =>
+  getConnectionStatus: (): Promise<{ state: ConnectionState; detail?: string }> =>
     ipcRenderer.invoke('pet:get-connection-status'),
-  onConnectionStatusChanged: (cb: (status: { state: string; detail?: string }) => void) => {
+  onConnectionStatusChanged: (cb: (status: { state: ConnectionState; detail?: string }) => void) => {
     const handler = (
       _e: Electron.IpcRendererEvent,
-      status: { state: string; detail?: string }
+      status: { state: ConnectionState; detail?: string }
     ) => cb(status);
     ipcRenderer.on('pet:connection-status-changed', handler);
     return () => ipcRenderer.removeListener('pet:connection-status-changed', handler);
@@ -164,10 +172,11 @@ const api = {
     apiKey: string;
     baseUrl?: string;
     model?: string;
-    protocol?: string;
+    protocol?: ProviderProtocol;
     user?: string;
   }) => {
-    ipcRenderer.send('moss:connect', options);
+    activeConnectionId = globalThis.crypto.randomUUID();
+    ipcRenderer.send('moss:connect', { ...options, connectionId: activeConnectionId });
   },
   mossSendJson: (payload: Record<string, unknown>) => {
     ipcRenderer.send('moss:send-json', payload);
@@ -176,40 +185,16 @@ const api = {
     ipcRenderer.send('moss:send-binary', bytes);
   },
   mossDisconnect: () => {
+    activeConnectionId = null;
     ipcRenderer.send('moss:disconnect');
   },
 
-  // Listeners
-  onMossOpen: (cb: () => void) => {
-    const handler = () => cb();
-    ipcRenderer.on('moss:open', handler);
-    return () => ipcRenderer.removeListener('moss:open', handler);
-  },
-  onMossJson: (cb: (msg: Record<string, unknown>) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, msg: Record<string, unknown>) => cb(msg);
-    ipcRenderer.on('moss:json', handler);
-    return () => ipcRenderer.removeListener('moss:json', handler);
-  },
-  onMossBinary: (cb: (bytes: Uint8Array) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, bytes: Uint8Array) => cb(bytes);
-    ipcRenderer.on('moss:binary', handler);
-    return () => ipcRenderer.removeListener('moss:binary', handler);
-  },
-  onMossClose: (cb: (info: { code: number; reason: string }) => void) => {
-    const handler = (
-      _e: Electron.IpcRendererEvent,
-      info: { code: number; reason: string }
-    ) => cb(info);
-    ipcRenderer.on('moss:close', handler);
-    return () => ipcRenderer.removeListener('moss:close', handler);
-  },
-  onMossError: (cb: (message: string) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, message: string) => cb(message);
-    ipcRenderer.on('moss:error', handler);
-    return () => ipcRenderer.removeListener('moss:error', handler);
-  },
+  // Envelopes are filtered here before reaching newly registered listeners.
+  onMossOpen: cb => onTransport('moss:open', cb),
+  onMossJson: cb => onTransport('moss:json', cb),
+  onMossBinary: cb => onTransport('moss:binary', cb),
+  onMossClose: cb => onTransport('moss:close', cb),
+  onMossError: cb => onTransport('moss:error', cb),
 };
 
 contextBridge.exposeInMainWorld('mosspuff', api);
-
-export type MossPuffApi = typeof api;

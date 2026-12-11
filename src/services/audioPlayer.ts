@@ -32,6 +32,7 @@ export class RealtimeAudioPlayer {
   private pendingContexts: AudioChunkMeta[] = [];
   private scheduled: ScheduledChunk[] = [];
   private doneResponses = new Set<string>();
+  private stoppedResponses = new Set<string>();
   private readonly callbacks: AudioPlayerCallbacks;
 
   constructor(callbacks: AudioPlayerCallbacks) {
@@ -61,6 +62,9 @@ export class RealtimeAudioPlayer {
     if (!this.ctx || !this.analyser) return;
     const meta = this.pendingContexts.shift();
     if (!meta) return;
+    // Consume canceled contexts as well, so their following PCM cannot be
+    // mistaken for a new reply. A stopped response never resumes from its tail.
+    if (this.stoppedResponses.has(responseKey(meta.run_id, meta.turn_id))) return;
 
     // Empty chunk still needs playback confirmation per protocol
     if (bytes.byteLength < 2) {
@@ -72,9 +76,10 @@ export class RealtimeAudioPlayer {
     this.schedulePcmBuffer(bytes, SAMPLE_RATE, meta);
   }
 
-  public enqueueDirectPcm(bytes: Uint8Array, sampleRate = 24000): void {
+  public enqueueDirectPcm(bytes: Uint8Array, sampleRate = 24000, meta: AudioChunkMeta | null = null): void {
     if (!this.ctx || !this.analyser || bytes.byteLength < 2) return;
-    this.schedulePcmBuffer(bytes, sampleRate, null);
+    if (meta && this.stoppedResponses.has(responseKey(meta.run_id, meta.turn_id))) return;
+    this.schedulePcmBuffer(bytes, sampleRate, meta);
   }
 
   private schedulePcmBuffer(
@@ -129,12 +134,15 @@ export class RealtimeAudioPlayer {
 
   public markAudioDone(runId: string, turnId: string): void {
     const key = responseKey(runId, turnId);
+    if (this.stoppedResponses.has(key)) return;
     this.doneResponses.add(key);
     this.checkResponseCompletion(runId, turnId);
   }
 
   public stopResponse(runId: string, turnId: string): void {
     const key = responseKey(runId, turnId);
+    if (this.stoppedResponses.has(key)) return;
+    this.stoppedResponses.add(key);
     this.doneResponses.delete(key);
 
     // Clear un-paired pending contexts for this response
@@ -195,6 +203,7 @@ export class RealtimeAudioPlayer {
   public stopAll(): void {
     this.pendingContexts = [];
     this.doneResponses.clear();
+    this.stoppedResponses.clear();
     for (const item of this.scheduled) {
       item.completed = true;
       item.source.onended = null;

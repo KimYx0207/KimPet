@@ -12,6 +12,7 @@ import {
 export type CharacterMode = 'devil' | 'angel' | 'classic';
 
 interface FluffPetCanvasProps {
+  visible?: boolean;
   theme: PetTheme;
   characterMode: CharacterMode;
   bodyStyle: 'fluff' | 'smooth';
@@ -83,6 +84,7 @@ function generateSleekFurLocks(): SleekTuft[] {
 }
 
 export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
+  visible = true,
   theme,
   characterMode,
   bodyStyle,
@@ -98,6 +100,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
   onHoverChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const notifiedReadyRef = useRef(false);
   const locks = useMemo(() => generateSleekFurLocks(), []);
 
   const propsRef = useRef({
@@ -157,6 +160,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
   });
 
   useEffect(() => {
+    if (!visible) return;
     let alive = true;
     const pollCursor = async () => {
       if (!alive || !window.mosspuff) return;
@@ -165,6 +169,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
           window.mosspuff.getCursorScreenPoint(),
           window.mosspuff.getWindowBounds(),
         ]);
+        if (!alive) return;
         const cx = bounds.x + bounds.width / 2;
         const cy = bounds.y + 300;
         const dx = cursor.x - cx;
@@ -182,9 +187,12 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
       alive = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [visible]);
 
   useEffect(() => {
+    // The native window waits for its first painted frame before showing itself.
+    // Allow that single readiness frame even if startup visibility is false.
+    if (!visible && notifiedReadyRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -195,7 +203,6 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
     canvas.height = CANVAS_H * dpr;
 
     let rafId = 0;
-    let notifiedReady = false;
 
     const render = (now: number) => {
       const {
@@ -370,17 +377,17 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
       ctx.restore();
       ctx.restore();
 
-      if (!notifiedReady) {
-        notifiedReady = true;
+      if (!notifiedReadyRef.current) {
+        notifiedReadyRef.current = true;
         window.mosspuff?.notifyRendererReady();
       }
 
-      rafId = window.requestAnimationFrame(render);
+      if (visible) rafId = window.requestAnimationFrame(render);
     };
 
     rafId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(rafId);
-  }, [locks]);
+  }, [locks, visible]);
 
   // Ensure drag ALWAYS stops cleanly on mouseup/pointerup/blur even on focusable:false overlay
   useEffect(() => {
@@ -393,6 +400,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
     window.addEventListener('mouseup', finishGlobalDrag);
     window.addEventListener('blur', finishGlobalDrag);
     return () => {
+      finishGlobalDrag();
       window.removeEventListener('pointerup', finishGlobalDrag);
       window.removeEventListener('mouseup', finishGlobalDrag);
       window.removeEventListener('blur', finishGlobalDrag);
@@ -476,6 +484,7 @@ export const FluffPetCanvas: React.FC<FluffPetCanvasProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    if (e.deltaY === 0) return;
     const step = e.deltaY < 0 ? 0.06 : -0.06;
     onWheelScale(step);
   };

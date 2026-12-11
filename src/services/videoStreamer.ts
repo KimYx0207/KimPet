@@ -33,6 +33,8 @@ export class MossVideoStreamer {
   private running = false;
   private generation = 0;
   private cancelPendingWait: (() => void) | null = null;
+  private readonly captureSamples = new Map<number, bigint>();
+  private lastFrameTimestamp = -1;
 
   constructor(options: {
     source: VideoSourceKind;
@@ -185,11 +187,14 @@ export class MossVideoStreamer {
     const encoder = new VideoEncoder({
       output: (chunk) => {
         if (!this.running || generation !== this.generation) return;
+        const capturedAt = this.captureSamples.get(chunk.timestamp);
+        if (capturedAt === undefined) return;
+        this.captureSamples.delete(chunk.timestamp);
         const payloadSize = chunk.byteLength;
         const packet = new Uint8Array(10 + payloadSize);
         packet[0] = this.tagByte;
         const dv = new DataView(packet.buffer);
-        dv.setBigUint64(1, this.getSampleCount16k(), true);
+        dv.setBigUint64(1, capturedAt, true);
         packet[9] = chunk.type === 'key' ? 0x01 : 0x00;
         chunk.copyTo(packet.subarray(10));
         this.onPacket(packet);
@@ -230,8 +235,15 @@ export class MossVideoStreamer {
         return;
       }
       this.canvasCtx.drawImage(this.videoEl, 0, 0, encW, encH);
+      const timestamp = Math.max(this.lastFrameTimestamp + 1, Math.round(performance.now() * 1000));
+      this.lastFrameTimestamp = timestamp;
+      this.captureSamples.set(timestamp, this.getSampleCount16k());
+      // Realtime encoders may drop frames; do not retain their timestamps forever.
+      if (this.captureSamples.size > 64) {
+        this.captureSamples.delete(this.captureSamples.keys().next().value!);
+      }
       const frame = new VideoFrame(this.canvas, {
-        timestamp: Math.round(performance.now() * 1000),
+        timestamp,
       });
       try {
         const keyFrame = this.frameIndex === 0 || this.frameIndex % keyframeEveryFrames === 0;
@@ -272,6 +284,8 @@ export class MossVideoStreamer {
     this.generation += 1;
     this.running = false;
     this.cancelPendingWait?.();
+    this.captureSamples.clear();
+    this.lastFrameTimestamp = -1;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;

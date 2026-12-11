@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ConnectionState } from '../types/electron';
 
 interface CustomPetAvatarProps {
@@ -13,6 +13,7 @@ interface CustomPetAvatarProps {
   onWheelScale: (delta: number) => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onHoverChange: (hovering: boolean) => void;
+  onImageError: () => void;
 }
 
 export const CustomPetAvatar: React.FC<CustomPetAvatarProps> = ({
@@ -27,6 +28,7 @@ export const CustomPetAvatar: React.FC<CustomPetAvatarProps> = ({
   onWheelScale,
   onContextMenu,
   onHoverChange,
+  onImageError,
 }) => {
   const [clickAnim, setClickAnim] = useState<'none' | 'pop' | 'dizzy'>('none');
   const animTimerRef = useRef<number | null>(null);
@@ -37,6 +39,11 @@ export const CustomPetAvatar: React.FC<CustomPetAvatarProps> = ({
     startScreenX: 0,
     startScreenY: 0,
   });
+
+  useEffect(() => () => {
+    if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
+    if (dragRef.current.dragging) window.mosspuff?.endWindowDrag();
+  }, []);
 
   const triggerClickAnim = (kind: 'pop' | 'dizzy', ms: number) => {
     setClickAnim(kind);
@@ -105,6 +112,7 @@ export const CustomPetAvatar: React.FC<CustomPetAvatarProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (e.deltaY === 0) return;
     const step = e.deltaY < 0 ? 0.06 : -0.06;
     onWheelScale(step);
   };
@@ -147,6 +155,8 @@ export const CustomPetAvatar: React.FC<CustomPetAvatarProps> = ({
             alt="Custom Pet"
             className="custom-pet-img"
             draggable={false}
+            onLoad={() => window.mosspuff?.notifyRendererReady()}
+            onError={onImageError}
           />
         </div>
       </div>

@@ -133,6 +133,7 @@ function installVideoEnvironment(t) {
     configs = [];
     encoded = [];
     closedCount = 0;
+    emittedCount = 0;
     constructor(callbacks) { this.callbacks = callbacks; env.encoders.push(this); }
     configure(config) {
       this.configs.push(config);
@@ -145,7 +146,8 @@ function installVideoEnvironment(t) {
     }
     close() { this.closedCount += 1; this.state = 'closed'; }
     emit(bytes = Uint8Array.of(17, 34, 51), type = 'key') {
-      this.callbacks.output({ byteLength: bytes.length, type, copyTo: (dst) => dst.set(bytes) });
+      const timestamp = this.encoded[this.emittedCount++]?.frame.options.timestamp ?? -1;
+      this.callbacks.output({ timestamp, byteLength: bytes.length, type, copyTo: (dst) => dst.set(bytes) });
     }
     fail(error = new Error('encoder failed')) { this.callbacks.error(error); }
   });

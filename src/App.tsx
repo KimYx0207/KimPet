@@ -8,6 +8,7 @@ import {
   MonitorOff,
   Phone,
   PhoneOff,
+  RefreshCw,
   Settings,
   Sparkles,
   Zap,
@@ -17,46 +18,15 @@ import { CustomPetAvatar } from './components/CustomPetAvatar';
 import { getThemeById } from './config/presets';
 import { EXPRESSION_RECIPES, isValidExpression } from './config/expressions';
 import { MossLiveClient, type TranscriptState } from './services/mossLiveClient';
+import { createDefaultConfig, getActiveProvider, normalizePetScale } from '../shared/config';
+import { PROVIDER_DEFINITIONS } from '../shared/providers';
+import { useWindowVisibility } from './application/useWindowVisibility';
+import { shouldShowUpdateNotice, updateNoticeKey, useAppUpdates } from './application/useAppUpdates';
+import { UpdateNotice } from './components/UpdateNotice';
 import type {
   ConnectionState,
   PetExpression,
-  StoredConfig,
 } from './types/electron';
-
-const FALLBACK_CONFIG: StoredConfig = {
-  providers: [
-    {
-      id: 'moss-live-default',
-      name: 'MOSS-Live',
-      protocol: 'moss-live',
-      baseUrl: 'wss://api.mosi.cn/v1/realtime',
-      apiKey: '',
-      model: 'moss-live-1.1',
-    },
-  ],
-  activeProviderId: 'moss-live-default',
-  apiKey: '',
-  model: 'moss-live-1.1',
-  voiceId: '6c3152b1-1d4f-4e49-ade3-09f447712fec',
-  themeId: 'obsidian-fluff',
-  characterMode: 'devil',
-  customAvatarFile: '',
-  customAvatarShape: 'auto',
-  bodyStyle: 'fluff',
-  petScale: 0.78,
-  scenarioPreset: 'normal',
-  scenarioDescription: '个人书桌日常对话',
-  personaName: 'Mochi',
-  personaPrompt:
-    '你是一只住在用户电脑桌面上的毛茸茸小毛球桌宠，名字叫 Mochi（毛球）。',
-  instructions: '每次回复尽量简洁自然。',
-  replyLanguage: 'zh',
-  idleTimeoutS: 20,
-  wakePolicy: 'speech_and_vision',
-  showSubtitles: true,
-  alwaysOnTop: true,
-  autoLaunch: true,
-};
 
 function getInitialModeOverride(): CharacterMode | null {
   try {
@@ -94,7 +64,14 @@ function getInitialPreviewExpression(): PetExpression | null {
 }
 
 export const App: React.FC = () => {
-  const [config, setConfig] = useState<StoredConfig>(FALLBACK_CONFIG);
+  const windowVisible = useWindowVisibility();
+  const windowVisibleRef = useRef(windowVisible);
+  windowVisibleRef.current = windowVisible;
+  const updates = useAppUpdates();
+  const [dismissedUpdate, setDismissedUpdate] = useState('');
+  const updateKey = updateNoticeKey(updates.status);
+  const showUpdate = shouldShowUpdateNotice(updates.status) && dismissedUpdate !== updateKey;
+  const [config, setConfig] = useState(createDefaultConfig);
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [statusToast, setStatusToast] = useState<string>('');
   const [transcript, setTranscript] = useState<TranscriptState>({
@@ -107,8 +84,10 @@ export const App: React.FC = () => {
   const [isAssistantSpeaking, setIsAssistantSpeaking] = useState(false);
   const [isToolActive, setIsToolActive] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
-  const [cameraOn, setCameraOn] = useState(false);
-  const [screenOn, setScreenOn] = useState(false);
+  const [cameraState, setCameraState] = useState<'off' | 'starting' | 'on'>('off');
+  const [screenState, setScreenState] = useState<'off' | 'starting' | 'on'>('off');
+  const cameraOn = cameraState === 'on';
+  const screenOn = screenState === 'on';
 
   const [petHovered, setPetHovered] = useState(false);
   const [dockHovered, setDockHovered] = useState(false);
@@ -125,7 +104,7 @@ export const App: React.FC = () => {
   const transientTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const clientRef = useRef<MossLiveClient | null>(null);
-  const configRef = useRef<StoredConfig>(config);
+  const configRef = useRef(config);
   configRef.current = config;
   const modeOverride = useMemo(() => getInitialModeOverride(), []);
 
@@ -145,28 +124,52 @@ export const App: React.FC = () => {
     }, durationMs);
   }, []);
 
+  const handlePetContextMenu = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setQuickExprOpen(false);
+    window.mosspuff?.setIgnoreMouseEvents(false);
+    window.mosspuff?.showPetContextMenu();
+  }, []);
+
   // Load config & listen to live changes from the side settings window
   useEffect(() => {
     if (!window.mosspuff) return;
+    let current = true;
+    let configReceived = false;
+    let avatarReceived = false;
     window.mosspuff
       .loadConfig()
       .then((loaded) => {
+        if (!current || configReceived) return;
+        configRef.current = loaded;
         setConfig(loaded);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current && !configReceived) showToast('读取配置失败，请打开设置重新读取', 5000);
+      });
 
     window.mosspuff
       .loadCustomAvatar?.()
       .then((res) => {
+        if (!current || avatarReceived) return;
         setCustomAvatarUrl(res?.dataUrl ?? null);
       })
       .catch(() => {});
 
     const unsubCfg = window.mosspuff.onConfigChanged((next) => {
+      configReceived = true;
+      const state = clientRef.current?.getState();
+      if (configRef.current.activeProviderId !== next.activeProviderId
+        && (state === 'connecting' || state === 'connected' || state === 'paused')) {
+        showToast('接口切换将在重新连接后生效', 5000);
+      }
+      configRef.current = next;
       setConfig(next);
       clientRef.current?.updateSessionLive(next);
     });
     const unsubAvatar = window.mosspuff.onCustomAvatarChanged?.((url) => {
+      avatarReceived = true;
       setCustomAvatarUrl(url);
     });
     const unsubSettings = window.mosspuff.onSettingsOpenChange((open) => {
@@ -181,6 +184,7 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      current = false;
       unsubCfg();
       unsubAvatar?.();
       unsubSettings();
@@ -210,7 +214,7 @@ export const App: React.FC = () => {
           setSubtitleVisible(false);
         }
       },
-      onAudioLevel: (lvl) => setAudioLevel(lvl),
+      onAudioLevel: (lvl) => { if (windowVisibleRef.current) setAudioLevel(lvl); },
       onMicLevel: (lvl) => window.mosspuff?.reportMicLevel(lvl),
       onUserSpeechChange: (speaking) => setIsUserSpeaking(speaking),
       onAssistantSpeakingChange: (speaking) => setIsAssistantSpeaking(speaking),
@@ -218,12 +222,16 @@ export const App: React.FC = () => {
       onToolActivity: (active) => setIsToolActive(active),
       onModelExpression: (exp) => flashExpression(exp, 4500),
       onVideoStateChange: (source, active) => {
-        if (source === 'camera') setCameraOn(active);
-        if (source === 'screen') setScreenOn(active);
+        if (source === 'camera') setCameraState(active ? 'on' : 'off');
+        if (source === 'screen') setScreenState(active ? 'on' : 'off');
+      },
+      onMediaStateChange: (source, state) => {
+        if (source === 'camera') setCameraState(state);
+        else setScreenState(state);
       },
       onError: (msg) => {
         flashExpression('alert', 2200);
-        window.mosspuff?.reportConnectionStatus({ state: 'error', detail: msg });
+        window.mosspuff?.reportConnectionStatus({ state: clientRef.current?.getState() ?? 'disconnected', detail: msg });
         showToast(msg, 5200);
       },
     });
@@ -233,9 +241,8 @@ export const App: React.FC = () => {
     const unsubCmd = window.mosspuff?.onConnectCommand((action) => {
       if (action === 'disconnect') {
         setConnectionState('disconnected');
-        setCameraOn(false);
-        setScreenOn(false);
-        setMicMuted(false);
+        setCameraState('off');
+        setScreenState('off');
         setIsAssistantSpeaking(false);
         setIsUserSpeaking(false);
         setIsToolActive(false);
@@ -244,10 +251,7 @@ export const App: React.FC = () => {
         void client.disconnect();
       } else {
         const latest = configRef.current;
-        const activeProv =
-          latest.providers?.find((p) => p.id === latest.activeProviderId) ??
-          latest.providers?.[0];
-        const key = (activeProv?.apiKey || latest.apiKey || '').trim();
+        const key = getActiveProvider(latest).apiKey.trim();
         if (!key) {
           window.mosspuff?.reportConnectionStatus({
             state: 'error',
@@ -299,9 +303,8 @@ export const App: React.FC = () => {
     ) {
       // Optimistic disconnect
       setConnectionState('disconnected');
-      setCameraOn(false);
-      setScreenOn(false);
-      setMicMuted(false);
+      setCameraState('off');
+      setScreenState('off');
       setIsAssistantSpeaking(false);
       setIsUserSpeaking(false);
       setIsToolActive(false);
@@ -309,9 +312,7 @@ export const App: React.FC = () => {
       void client.disconnect();
       return;
     }
-    const activeProv =
-      config.providers?.find((p) => p.id === config.activeProviderId) ?? config.providers?.[0];
-    if (!(activeProv?.apiKey || config.apiKey || '').trim()) {
+    if (!getActiveProvider(config).apiKey.trim()) {
       window.mosspuff?.toggleSettingsWindow();
       showToast('请先在设置中填写 API Key');
       return;
@@ -337,35 +338,19 @@ export const App: React.FC = () => {
   };
 
   const handleToggleCamera = async () => {
-    const target = !cameraOn;
-    setCameraOn(target);
-    if (target) {
-      flashExpression('screen_watch', 1800);
-      showToast('正在开启摄像头…', 1600);
-    } else {
-      showToast('摄像头已关闭', 1400);
-    }
+    showToast(cameraState === 'starting' ? '正在取消开启摄像头…' : cameraOn ? '正在关闭摄像头…' : '正在开启摄像头…', 1600);
     const actual = await clientRef.current?.toggleCamera();
-    if (typeof actual === 'boolean' && actual !== target) {
-      setCameraOn(actual);
-    } else if (actual === true) {
+    if (actual === true) {
+      flashExpression('screen_watch', 1800);
       showToast('摄像头已开启，毛球能看见你啦', 2000);
     }
   };
 
   const handleToggleScreen = async () => {
-    const target = !screenOn;
-    setScreenOn(target);
-    if (target) {
-      flashExpression('screen_watch', 1800);
-      showToast('正在共享屏幕…', 1600);
-    } else {
-      showToast('屏幕共享已关闭', 1400);
-    }
+    showToast(screenState === 'starting' ? '正在取消屏幕共享…' : screenOn ? '正在停止共享…' : '正在共享屏幕…', 1600);
     const actual = await clientRef.current?.toggleScreen();
-    if (typeof actual === 'boolean' && actual !== target) {
-      setScreenOn(actual);
-    } else if (actual === true) {
+    if (actual === true) {
+      flashExpression('screen_watch', 1800);
       showToast('屏幕共享已开启，毛球正在看你的屏幕', 2000);
     }
   };
@@ -402,9 +387,10 @@ export const App: React.FC = () => {
 
   const activeSubtitle = transcript.assistantText || transcript.userText;
   const hasTopOverlay = Boolean(
-    statusToast || (config.showSubtitles && subtitleVisible && activeSubtitle)
+    showUpdate || statusToast || (config.showSubtitles && subtitleVisible && activeSubtitle)
   );
-  const petScale = Math.max(0.5, Math.min(1.4, config.petScale ?? 0.78));
+  const petScale = normalizePetScale(config.petScale);
+  const supportsVideo = PROVIDER_DEFINITIONS[getActiveProvider(config).protocol].supportsVideo;
   const useCustomAvatar = !modeOverride && config.characterMode === 'custom' && Boolean(customAvatarUrl);
   const canvasMode: CharacterMode =
     modeOverride ?? (config.characterMode === 'custom' ? 'devil' : config.characterMode ?? 'devil');
@@ -417,17 +403,27 @@ export const App: React.FC = () => {
     window.mosspuff?.setQuickExprInteractive?.(quickExprOpen);
   }, [quickExprOpen]);
 
+  useEffect(() => {
+    if (config.characterMode === 'custom') setQuickExprOpen(false);
+  }, [config.characterMode]);
+
+  useEffect(() => () => {
+    if (transientTimerRef.current !== null) window.clearTimeout(transientTimerRef.current);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
   return (
-    <div className="pet-viewport">
+    <div className={`pet-viewport${windowVisible ? '' : ' window-hidden'}`}>
       {/* Top text zone: stays unscaled (1:1) so subtitles & toasts stay crisp at any petScale */}
       <div className="top-stage">
-        {statusToast && (
-          <div className="status-pill" data-interactive="true">
+        {showUpdate && <UpdateNotice status={updates.status} busy={updates.busy} retryAction={updates.retryAction} run={updates.run} compact onDismiss={() => setDismissedUpdate(updateKey)} />}
+        {!showUpdate && statusToast && (
+          <div className="status-pill" data-interactive="true" role="status" aria-live="polite">
             {statusToast}
           </div>
         )}
 
-        {config.showSubtitles && subtitleVisible && activeSubtitle && (
+        {!showUpdate && config.showSubtitles && subtitleVisible && activeSubtitle && (
           <div
             className="speech-bubble"
             data-interactive="true"
@@ -462,6 +458,10 @@ export const App: React.FC = () => {
           {useCustomAvatar && customAvatarUrl ? (
             <CustomPetAvatar
               src={customAvatarUrl}
+              onImageError={() => {
+                setCustomAvatarUrl(null);
+                showToast('自定义图片无法显示，已恢复内置形象，请重新导入', 5000);
+              }}
               shape={config.customAvatarShape === 'circle' ? 'circle' : 'auto'}
               connectionState={connectionState}
               audioLevel={audioLevel}
@@ -479,14 +479,12 @@ export const App: React.FC = () => {
                   showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
                 });
               }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                window.mosspuff?.toggleSettingsWindow();
-              }}
+              onContextMenu={handlePetContextMenu}
               onHoverChange={setPetHovered}
             />
           ) : (
             <FluffPetCanvas
+              visible={windowVisible}
               theme={theme}
               characterMode={canvasMode}
               bodyStyle={config.bodyStyle || 'fluff'}
@@ -507,10 +505,7 @@ export const App: React.FC = () => {
                   showToast(`缩放 ${Math.round(s * 100)}%`, 1100);
                 });
               }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setQuickExprOpen((v) => !v);
-              }}
+              onContextMenu={handlePetContextMenu}
               onHoverChange={setPetHovered}
             />
           )}
@@ -545,6 +540,7 @@ export const App: React.FC = () => {
               className={`dock-btn ${micMuted ? 'danger' : ''}`}
               onClick={handleToggleMic}
               disabled={!isLive}
+              aria-pressed={micMuted}
               title={micMuted ? '取消静音' : '静音麦克风'}
             >
               {micMuted ? <MicOff size={15} /> : <Mic size={15} />}
@@ -553,28 +549,34 @@ export const App: React.FC = () => {
             <button
               className={`dock-btn ${cameraOn ? 'active' : ''}`}
               onClick={handleToggleCamera}
-              disabled={!isLive}
-              title={cameraOn ? '关闭摄像头' : '开启摄像头'}
+              disabled={cameraState === 'off' && (!isLive || !supportsVideo)}
+              aria-busy={cameraState === 'starting'}
+              aria-pressed={cameraOn}
+              title={cameraState === 'starting' ? '正在开启，点击取消开启摄像头' : cameraOn ? '关闭摄像头' : '开启摄像头'}
             >
-              {cameraOn ? <Camera size={15} /> : <CameraOff size={15} />}
+              {cameraState === 'starting' ? <RefreshCw size={15} className="spin" /> : cameraOn ? <Camera size={15} /> : <CameraOff size={15} />}
             </button>
 
             <button
               className={`dock-btn ${screenOn ? 'active' : ''}`}
               onClick={handleToggleScreen}
-              disabled={!isLive}
-              title={screenOn ? '停止共享屏幕' : '共享屏幕'}
+              disabled={screenState === 'off' && (!isLive || !supportsVideo)}
+              aria-busy={screenState === 'starting'}
+              aria-pressed={screenOn}
+              title={screenState === 'starting' ? '正在开启，点击取消屏幕共享' : screenOn ? '停止共享屏幕' : '共享屏幕'}
             >
-              {screenOn ? <Monitor size={15} /> : <MonitorOff size={15} />}
+              {screenState === 'starting' ? <RefreshCw size={15} className="spin" /> : screenOn ? <Monitor size={15} /> : <MonitorOff size={15} />}
             </button>
 
-            <button
+            {config.characterMode !== 'custom' && <button
+              aria-expanded={quickExprOpen}
+              aria-controls="quick-expressions"
               className={`dock-btn ${quickExprOpen || previewExpression ? 'active' : ''}`}
               onClick={() => setQuickExprOpen((v) => !v)}
               title="速切常用表情"
             >
               <Sparkles size={15} />
-            </button>
+            </button>}
 
             <button
               className={`dock-btn ${settingsOpen ? 'active' : ''}`}
@@ -591,9 +593,13 @@ export const App: React.FC = () => {
       </div>
 
       {/* Unscaled 1:1 quick-expression picker so labels stay legible when pet is shrunk */}
-      {quickExprOpen && (
+      {quickExprOpen && config.characterMode !== 'custom' && (
         <div
           className="quick-expr-bar"
+          id="quick-expressions"
+          role="group"
+          aria-label="常用表情"
+          onKeyDown={(e) => { if (e.key === 'Escape') setQuickExprOpen(false); }}
           style={{ bottom: `${Math.round(86 * petScale)}px` }}
           data-interactive="true"
           onMouseEnter={() => {

@@ -11,7 +11,7 @@
 <p>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-48c78e?style=flat-square" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-1f2937?style=flat-square" />
-  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Electron%2037%20%7C%20React%2019%20%7C%20TypeScript-3178c6?style=flat-square" />
+  <img alt="Tech Stack" src="https://img.shields.io/badge/Stack-Electron%2043%20%7C%20React%2019%20%7C%20TypeScript-3178c6?style=flat-square" />
   <img alt="Realtime APIs" src="https://img.shields.io/badge/Realtime-MOSS--Live%20%7C%20OpenAI%20Realtime%20%7C%20Custom%20WS-8b5cf6?style=flat-square" />
 </p>
 
@@ -52,7 +52,7 @@ Living cleanly in your system tray / menu bar as an animated cartoon fluff-ball,
 
 ## Key Features
 
-- **Multi-Provider & Custom Base URL Support**: Not locked to a single vendor. Add, switch, and remove multiple API profiles with selectable realtime protocols (`MOSS-Live`, `OpenAI Realtime`, `Custom WebSocket`), custom `Base URL` (`wss://` or `https://` auto-normalized), `API Key` (with one-click console shortcut), and `Model ID`. All keys are stored locally on your machine only.
+- **Multi-Provider & Custom Base URL Support**: Not locked to a single vendor. Add, switch, and remove multiple API profiles with selectable realtime protocols (`MOSS-Live`, `OpenAI Realtime`, `Custom WebSocket`), custom `Base URL` (`wss://` or `https://` auto-normalized), `API Key` (with one-click console shortcut), and `Model ID`. Configuration is stored in the local application data directory. Connecting or fetching voices sends the API key in an authentication request to your selected provider or relay endpoint.
 - **Full-Duplex Realtime Voice & Vision**: Talk naturally, interrupt mid-sentence anytime, auto-standby on silence, and wake by voice or vision. On video-capable endpoints (such as MOSS-Live 1.1), toggle **Webcam** or **Screen Sharing** with one click so the pet sees what you see.
 - **30 Original Luminous Expressions**: Five expression categories covering voice states, warmth, reactions, vision, and tool states. Expressions switch automatically during conversation, standby, and pokes—or preview any of them manually via right-click or the dock sparkle button.
 - **Built-in Modes, Custom Avatars & Smart Scaling**: Switch between **Devil**, **Angel**, **Classic (5 fur palettes)**, and **Custom Image / Animated GIF** (PNG / WebP / GIF / JPG with transparent cutout or circular badge crop). Defaults to a compact `78%` scale and resizes smoothly (`50%–140%`) via **mouse wheel over the pet** or Settings, while keeping speech bubbles crisp at `1:1` scale.
@@ -78,28 +78,41 @@ Grab the latest build from [**GitHub Releases**](https://github.com/KimYx0207/Ki
   - `KimPet-x.x.x-Mac-x64.dmg` — Intel Macs
   - *Note: Releases are unsigned open-source builds. On first launch on macOS, right-click the app and choose **Open** (or allow it in **System Settings → Privacy & Security**).*
 
+### Check for Updates and Install a New Version
+
+Packaged releases check for updates about 10 seconds after startup, then every 6 hours. Available updates show a notification; background checks do not download files or interrupt calls. You can also select **Check for Updates** in the pet's context menu, the tray menu, or Settings. Both native menus include **Quit**.
+
+| Current distribution | Update behavior |
+| --- | --- |
+| Windows `Win-Setup.exe` installation | Select **Update and Restart**. After download and verification, KimPet ends the call, installs the update, and restarts. Failed downloads can be retried. |
+| Windows `Win-Portable.exe` | Opens the matching official portable download. Quit the old version and replace it manually after downloading. |
+| macOS `.dmg` | Opens the DMG matching the running architecture for manual installation. The current unsigned DMG distribution does not use automatic application replacement. |
+| Source development run | No in-app installation. Update the source and dependencies, then rebuild. |
+
+Windows installations use `electron-updater` to verify the installer's SHA-512. Releases include `latest.yml` and differential update files. The current unsigned releases may still display operating system permission or security prompts; the updater does not bypass them. Older versions without an update entry need one manual installation of a version that includes this feature.
+
 ### Option 2: Run from Source / Build Locally (Developers)
 
-**Requirements**: Node.js 20+ (22 / 24 recommended), Windows 10/11 or macOS 12+.
+**Requirements**: Node.js 22.12 or later (CI uses Node.js 22), Windows 10/11 or macOS 12+.
 
 ```bash
 git clone https://github.com/KimYx0207/KimPet.git
 cd KimPet
-npm install
+npm ci
 npm start
 ```
 
-> Note: If postinstall scripts are disabled in your npm setup, run `node node_modules/electron/install.js` once.
+> Note: Electron 43 downloads the runtime for your platform on its first launch. To prepare it in advance after `npm ci`, run `npm exec --no -- install-electron`. Access to Electron's download host is required.
 
 Additional scripts:
 
 ```bash
-npm run dev       # Vite + Electron hot-reload dev mode
+npm run dev       # Renderer hot reload; restart after Electron main-process changes
 npm run dist:win  # Build Windows NSIS Setup + Portable .exe into release/
 npm run dist:mac  # Build macOS arm64 + x64 .dmg into release/
 ```
 
-You can also use the one-click launchers: double-click `启动毛球.bat` on Windows, or run `chmod +x start-mac.command` once and double-click `start-mac.command` on macOS.
+After `npm ci`, you can also use the launchers: double-click `启动毛球.bat` on Windows, or run `chmod +x start-mac.command` once and double-click `start-mac.command` on macOS. Each launch runs `npm start`, building the current source before opening the entry declared in `package.json`. Existing compiled files do not skip the build. Missing dependencies, Electron installation errors, and build failures are shown and stop startup instead of launching older output.
 
 ### Configure Your API Provider
 
@@ -107,7 +120,7 @@ You can also use the one-click launchers: double-click `启动毛球.bat` on Win
 2. Under **API & Connection**, pick a default profile or click **+ Add Provider**:
    - **MOSS-Live 1.1**: Protocol `MOSS-Live`, Base URL `wss://api.mosi.cn/v1/realtime`, Model `moss-live-1.1`;
    - **OpenAI Realtime / Compatible Proxy**: Protocol `OpenAI Realtime`, Base URL `wss://api.openai.com/v1/realtime` (or your relay URL), plus your realtime model ID;
-   - **Custom WebSocket**: Protocol `Custom WebSocket`, custom URL & key.
+   - **Custom WebSocket**: Protocol `Custom WebSocket`, a URL compatible with MOSS-Live messages, and your key. This option does not automatically adapt arbitrary WebSocket services.
 3. Click the shortcut next to `API Key` to jump straight to the provider console, paste your key, and click **Save & Connect Now**.
 
 ---
@@ -127,6 +140,16 @@ You can also use the one-click launchers: double-click `启动毛球.bat` on Win
 
 ## Project Layout
 
+The pet window owns the realtime session and media resources. The settings window sends commands and receives configuration and status over IPC; it does not open a second session.
+
+| Layer | Responsibility |
+| --- | --- |
+| UI: `src/App.tsx`, `src/components/` | Display the pet, settings, and session state; forward user actions |
+| Session and media: `src/services/` | Handle protocol events, negotiation, capture, encoding, playback, interruptions, and cleanup |
+| Desktop host: `electron/` | Manage windows, tray, permissions, local configuration, and authenticated WebSocket connections |
+| Shared contracts: `shared/` | Share configuration types, defaults, and provider capabilities between main and renderer processes |
+| Regression and release: `tests/`, `.github/` | Verify behavior, build artifacts, and publish after version checks |
+
 ```text
 ├── assets/                   # Tray icon and K brand icon
 ├── docs/images/              # README previews and sponsorship QR codes
@@ -135,6 +158,7 @@ You can also use the one-click launchers: double-click `启动毛球.bat` on Win
 │   ├── preload.ts            # ContextBridge IPC bridge
 │   ├── config.ts             # Local multi-provider config persistence & migration
 │   └── mossProxy.ts          # Generic authenticated realtime WebSocket proxy
+├── shared/                  # Contracts shared by main and renderer processes
 ├── src/
 │   ├── App.tsx               # Main pet overlay (bubble, status sync, bottom dock)
 │   ├── components/
@@ -147,6 +171,7 @@ You can also use the one-click launchers: double-click `启动毛球.bat` on Win
 │       ├── mossLiveClient.ts # Multi-protocol full-duplex audio & vision client
 │       ├── audioPlayer.ts    # Low-latency streaming PCM player with barge-in flush
 │       └── videoStreamer.ts  # Webcam / screen-sharing WebCodecs encoder
+├── tests/                   # Media, release planning, and launcher regressions
 ├── 启动毛球.bat              # Windows one-click launcher
 └── start-mac.command         # macOS one-click launcher
 ```
@@ -157,10 +182,20 @@ You can also use the one-click launchers: double-click `启动毛球.bat` on Win
 
 ```bash
 npm run typecheck   # Type-check both renderer and Electron main process
+npm test            # Node test runner: media, release planning, and launchers
 npm run build       # Production build (renderer + Electron TypeScript)
-npm run dev         # Start Vite + Electron dev mode
+node scripts/check-build.cjs # After building: verify emitted entry, dependencies, and resources
+npm run dev         # Renderer hot reload; restart after main-process changes
 npm start           # Build and launch desktop app
 ```
+
+### Validation and Release
+
+The `Validate Source` workflow uses Node.js 22 to run `npm ci`, type checks, regression tests, a production build, and build-reference checks on every push to `main` and every Pull Request. The final step reads the emitted entry, preload, and shared modules, checking dependency resolution and that referenced application and renderer resources exist and are covered by the packaging list. It runs independently of release planning, so source and test changes are still checked after the current version has already been published.
+
+`Build & Release Installers` retains type checks, regression tests, and installer builds on Windows and macOS. Version or release-configuration changes on `main`, matching `v*` tags, and manual runs first check release eligibility. Only `main` or a tag matching the `package.json` version may publish; manual runs on other branches only build. Published versions are skipped, and an existing tag pointing at another commit cannot be overwritten.
+
+Automated regressions exercise real application modules with controlled substitutes for media devices, clocks, transports, or launcher commands. They cover negotiated limits, dual video streams, retries, interruptions, cleanup, release planning, and startup failures. They do not establish real microphone, camera, screen-capture, remote-service, or installed-application behavior. Target-system checks for permissions, shared video, voice interaction, and resource release on exit remain part of release validation.
 
 ---
 

@@ -15,6 +15,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, saveConfig, type ProviderProtocol, type StoredConfig } from './config';
 import { MossLiveProxy } from './mossProxy';
+import { normalizePetScale, PET_SCALE } from '../shared/config';
+import { PROVIDER_DEFINITIONS } from '../shared/providers';
+import { importCustomAvatar, readCustomAvatarDataUrl, removeCustomAvatar, selectCaptureSource } from './mediaAssets';
+import { isAppPage, isTrustedSender } from './windowSecurity';
+import { validateAvatarImage } from './imageValidation';
+import { WindowPositionPersistence } from './windowPosition';
+import { UpdateService, createElectronUpdaterAdapter, type UpdateAdapter } from './updateService';
+import { createDesktopMenuTemplate } from './desktopMenu';
 
 const TOP_TEXT_WIDTH = 360;
 const TOP_TEXT_HEIGHT = 176;
@@ -25,6 +33,8 @@ const SETTINGS_HEIGHT = 620;
 const SPLASH_SIZE = 210;
 
 const isCapturePreview = process.argv.includes('--capture-preview');
+const isDev = process.argv.includes('--dev') && !app.isPackaged;
+const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
 
 // Single-instance lock: prevent duplicate pets and wake existing instance instead
 if (!isCapturePreview) {
@@ -39,10 +49,13 @@ let settingsWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let mossProxy: MossLiveProxy | null = null;
+let updateService: UpdateService | null = null;
+let preparingUpdateInstall = false;
+let updateMenuKey = '';
 let preferredScreenSourceId: string | null = null;
 let isQuitting = false;
 let petShownOnce = false;
-let currentPetScale = 0.78;
+let currentPetScale: number = PET_SCALE.default;
 let petTopInteractive = false;
 let petQuickExprOpen = false;
 let mainIgnoreMouseState = true;
@@ -51,6 +64,10 @@ let latestConnectionStatus: { state: string; detail?: string } = {
   state: 'disconnected',
   detail: '未连接',
 };
+const positionPersistence = new WindowPositionPersistence(
+  position => { saveConfig(position); },
+  error => dialog.showErrorBox('位置未保存', `桌宠仍可使用，请检查磁盘空间或目录权限。\n${error instanceof Error ? error.message : String(error)}`),
+);
 
 // Track DPI-safe drag offsets, locked dimensions, and 60fps main-process drag timer per window
 const dragSessions = new Map<
@@ -63,11 +80,6 @@ const dragSessions = new Map<
     timer: NodeJS.Timeout;
   }
 >();
-
-function clampScale(val: number): number {
-  if (!Number.isFinite(val)) return 0.78;
-  return Math.round(Math.max(0.5, Math.min(1.4, val)) * 100) / 100;
-}
 
 function getScaledPetSize(scale = currentPetScale): { width: number; height: number } {
   return {
@@ -85,6 +97,55 @@ function safeSend(win: BrowserWindow | null, channel: string, ...args: unknown[]
   } catch {
     // ignore late messages during window teardown
   }
+}
+
+function isWindowVisible(win: BrowserWindow | null): boolean {
+  return Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+}
+
+function trackWindowVisibility(win: BrowserWindow): void {
+  const publish = () => safeSend(win, 'window:visibility-changed', isWindowVisible(win));
+  win.on('show', publish);
+  win.on('hide', publish);
+  win.on('minimize', publish);
+  win.on('restore', publish);
+  win.webContents.on('did-finish-load', publish);
+}
+
+function createUpdateService(): void {
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR);
+  let adapter: UpdateAdapter | undefined;
+  if (app.isPackaged && process.platform === 'win32' && !isPortable) {
+    // Load the native installer only on its supported packaged target.
+    const { NsisUpdater } = require('electron-updater') as typeof import('electron-updater');
+    adapter = createElectronUpdaterAdapter(new NsisUpdater());
+  }
+  updateService = new UpdateService({
+    currentVersion: app.getVersion(), platform: process.platform, arch: process.arch,
+    isPackaged: app.isPackaged, isPortable, adapter,
+    openExternal: url => shell.openExternal(url),
+    beforeInstall: () => {
+      preparingUpdateInstall = true;
+      isQuitting = true;
+      positionPersistence.flush();
+      safeSend(mainWindow, 'pet:connect-command', 'disconnect');
+      mossProxy?.gracefulClose();
+    },
+    onStatus: status => {
+      if (status.phase === 'error' && preparingUpdateInstall) {
+        preparingUpdateInstall = false;
+        isQuitting = false;
+      }
+      safeSend(mainWindow, 'update:status-changed', status);
+      safeSend(settingsWindow, 'update:status-changed', status);
+      const menuKey = `${status.phase}:${status.latestVersion ?? ''}:${status.canInstall}`;
+      if (menuKey !== updateMenuKey) {
+        updateMenuKey = menuKey;
+        refreshTrayMenu();
+      }
+    },
+  });
+  if (!isCapturePreview) updateService.start();
 }
 
 function getLockedSize(win: BrowserWindow): { width: number; height: number } {
@@ -125,7 +186,7 @@ function startPetHitTestLoop(): void {
     }
 
     // Top text area stays at fixed 1:1 scale so speech bubbles remain legible at any petScale
-    const scale = currentPetScale || 0.78;
+    const scale = currentPetScale;
     const topLeft = (b.width - TOP_TEXT_WIDTH) / 2;
     const inTopBubble =
       petTopInteractive &&
@@ -163,7 +224,7 @@ function stopPetHitTestLoop(): void {
 }
 
 function applyPetScale(nextScaleRaw: number): number {
-  const nextScale = clampScale(nextScaleRaw);
+  const nextScale = normalizePetScale(nextScaleRaw);
   currentPetScale = nextScale;
   if (mainWindow && !mainWindow.isDestroyed()) {
     const oldBounds = mainWindow.getBounds();
@@ -187,59 +248,32 @@ function applyPetScale(nextScaleRaw: number): number {
   return nextScale;
 }
 
-const MAX_CUSTOM_AVATAR_BYTES = 8 * 1024 * 1024;
-const AVATAR_MIME_MAP: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-};
-
-function getCustomAvatarPath(fileName: string): string | null {
-  if (!fileName || path.basename(fileName) !== fileName) return null;
-  const ext = path.extname(fileName).toLowerCase();
-  if (!AVATAR_MIME_MAP[ext]) return null;
-  return path.join(app.getPath('userData'), fileName);
+function validateAvatar(bytes: Buffer): Promise<boolean> {
+  const owner = [settingsWindow, mainWindow].find(win => win && !win.isDestroyed() && !win.webContents.isDestroyed());
+  if (!owner) return Promise.resolve(false);
+  return validateAvatarImage(bytes, script => owner.webContents.executeJavaScript(script));
 }
 
-function readCustomAvatarDataUrl(fileName?: string): string | null {
-  if (!fileName) return null;
-  const fullPath = getCustomAvatarPath(fileName);
-  if (!fullPath || !fs.existsSync(fullPath)) return null;
-  try {
-    const stat = fs.statSync(fullPath);
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_CUSTOM_AVATAR_BYTES) return null;
-    const ext = path.extname(fullPath).toLowerCase();
-    const mime = AVATAR_MIME_MAP[ext];
-    if (!mime) return null;
-    const base64 = fs.readFileSync(fullPath).toString('base64');
-    return `data:${mime};base64,${base64}`;
-  } catch {
-    return null;
-  }
+function loadAvatar(fileName?: string): Promise<string | null> {
+  return readCustomAvatarDataUrl(app.getPath('userData'), fileName, validateAvatar);
 }
 
-function removeSavedCustomAvatarFiles(): void {
-  const userDataDir = app.getPath('userData');
-  for (const ext of Object.keys(AVATAR_MIME_MAP)) {
-    const candidate = path.join(userDataDir, `custom-avatar${ext}`);
-    if (fs.existsSync(candidate)) {
-      try {
-        fs.unlinkSync(candidate);
-      } catch {
-        // ignore locked or already deleted file
-      }
-    }
-  }
+function secureWindow(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAppPage(url, app.getAppPath(), isDev, devUrl)) event.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', event => event.preventDefault());
 }
 
 function createTrayIcon(): Electron.NativeImage {
-  const iconPath = path.join(__dirname, '../assets/tray-icon.png');
+  const iconPath = process.platform === 'darwin'
+    ? path.join(app.getAppPath(), 'assets/tray-iconTemplate.png')
+    : path.join(app.getAppPath(), 'assets/tray-icon.png');
   if (fs.existsSync(iconPath)) {
     const img = nativeImage.createFromPath(iconPath);
     if (process.platform === 'darwin') {
-      return img.resize({ width: 18, height: 18 });
+      img.setTemplateImage(true);
     }
     return img;
   }
@@ -247,13 +281,13 @@ function createTrayIcon(): Electron.NativeImage {
 }
 
 function getAppIconPath(): string | undefined {
-  const p = path.join(__dirname, '../assets/k-icon.png');
+  const p = path.join(app.getAppPath(), 'assets/k-icon.png');
   return fs.existsSync(p) ? p : undefined;
 }
 
 function getSafeStartPosition(cfg: StoredConfig): { x: number; y: number } {
   const primary = screen.getPrimaryDisplay().workArea;
-  const sz = getScaledPetSize(clampScale(cfg.petScale ?? 0.78));
+  const sz = getScaledPetSize(normalizePetScale(cfg.petScale));
   const defaultX = primary.x + primary.width - sz.width - 20;
   const defaultY = primary.y + primary.height - sz.height - 12;
 
@@ -276,8 +310,6 @@ function getSafeStartPosition(cfg: StoredConfig): { x: number; y: number } {
 }
 
 function loadAppPage(win: BrowserWindow, query?: Record<string, string>): void {
-  const isDev = process.argv.includes('--dev') && !app.isPackaged;
-  const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
   if (isDev) {
     const url = new URL(devUrl);
     if (query) {
@@ -287,7 +319,7 @@ function loadAppPage(win: BrowserWindow, query?: Record<string, string>): void {
     }
     win.loadURL(url.toString());
   } else {
-    win.loadFile(path.join(__dirname, '../dist/index.html'), {
+    win.loadFile(path.join(app.getAppPath(), 'dist/index.html'), {
       query: query && Object.keys(query).length > 0 ? query : undefined,
     });
   }
@@ -374,23 +406,38 @@ function revealPetAndCloseSplash(): void {
 }
 
 function setupPermissions(): void {
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    const allowed = ['media', 'display-capture', 'audioCapture', 'mediaKeySystem'];
-    callback(allowed.includes(permission));
+  const allowedMediaPermissions = ['media', 'display-capture'];
+  const isMediaOwner = (wc: Electron.WebContents | null, frameUrl?: string): boolean => {
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && wc === mainWindow.webContents
+      && !wc.isDestroyed() && isAppPage(wc.getURL(), app.getAppPath(), isDev, devUrl)
+      && (!frameUrl || isAppPage(frameUrl, app.getAppPath(), isDev, devUrl)));
+  };
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    return allowedMediaPermissions.includes(permission) && details.isMainFrame && isMediaOwner(wc, details.requestingUrl);
+  });
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    callback(allowedMediaPermissions.includes(permission) && details.isMainFrame && isMediaOwner(wc, details.requestingUrl));
   });
 
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    const owner = mainWindow;
+    const frame = request.frame;
+    if (!owner || owner.isDestroyed() || !frame || frame !== owner.webContents.mainFrame
+      || !isMediaOwner(owner.webContents, frame.url)) {
+      callback({});
+      return;
+    }
     try {
+      const selectedId = preferredScreenSourceId;
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
-      if (sources.length === 0) {
+      // Navigation, cancellation or a new explicit selection invalidates this request.
+      if (owner.isDestroyed() || request.frame !== frame || frame !== owner.webContents.mainFrame
+        || !isMediaOwner(owner.webContents, frame.url) || selectedId !== preferredScreenSourceId) {
         callback({});
         return;
       }
-      const chosen =
-        sources.find((s) => s.id === preferredScreenSourceId) ??
-        sources.find((s) => s.id.startsWith('screen:')) ??
-        sources[0];
-      callback({ video: chosen });
+      const chosen = selectCaptureSource(sources, selectedId);
+      callback(chosen ? { video: chosen } : {});
     } catch {
       callback({});
     }
@@ -399,7 +446,7 @@ function setupPermissions(): void {
 
 function createWindow(): void {
   const cfg = loadConfig();
-  currentPetScale = clampScale(cfg.petScale ?? 0.78);
+  currentPetScale = normalizePetScale(cfg.petScale);
   const sz = getScaledPetSize(currentPetScale);
   const pos = getSafeStartPosition(cfg);
 
@@ -432,6 +479,8 @@ function createWindow(): void {
     },
   });
 
+  secureWindow(mainWindow);
+  trackWindowVisibility(mainWindow);
   mainWindow.setMenu(null);
   mainWindow.setAlwaysOnTop(cfg.alwaysOnTop, 'screen-saver');
   if (process.platform === 'darwin') {
@@ -483,7 +532,7 @@ function createWindow(): void {
   mainWindow.on('moved', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const [x, y] = mainWindow.getPosition();
-    saveConfig({ windowX: x, windowY: y });
+    positionPersistence.queue(x, y);
   });
 
   mainWindow.on('close', (e) => {
@@ -563,6 +612,8 @@ function createHiddenSettingsWindow(): BrowserWindow {
     },
   });
 
+  secureWindow(win);
+  trackWindowVisibility(win);
   win.setMenu(null);
   win.setAlwaysOnTop(cfg.alwaysOnTop, 'screen-saver');
   loadAppPage(win, { view: 'settings' });
@@ -647,114 +698,73 @@ function applyAutoLaunch(enabled: boolean): void {
   }
 }
 
+function showPet(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.showInactive();
+  mainWindow.moveTop();
+}
+
+function hidePet(): void {
+  mainWindow?.hide();
+  if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.hide();
+}
+
+function openSettings(): void {
+  showPet();
+  if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+    settingsWindow.moveTop();
+    settingsWindow.focus();
+  } else {
+    openOrToggleSettingsWindow();
+  }
+}
+
+function quitPet(): void {
+  isQuitting = true;
+  positionPersistence.flush();
+  mossProxy?.gracefulClose();
+  app.quit();
+}
+
+function publishConfig(config: StoredConfig): void {
+  safeSend(mainWindow, 'config:changed', config);
+  safeSend(settingsWindow, 'config:changed', config);
+  refreshTrayMenu();
+}
+
 function createTrayMenu(): Menu {
-  const currentCfg = loadConfig();
-  return Menu.buildFromTemplate([
-    {
-      label: '显示 / 置前毛球',
-      click: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.showInactive();
-          mainWindow.moveTop();
-        }
-      },
+  return Menu.buildFromTemplate(createDesktopMenuTemplate(loadConfig(), updateService?.getStatus(), {
+    show: showPet,
+    hide: hidePet,
+    connect: () => { showPet(); safeSend(mainWindow, 'pet:connect-command', 'connect'); },
+    disconnect: () => safeSend(mainWindow, 'pet:connect-command', 'disconnect'),
+    setCharacter: async characterMode => {
+      const hasAvatar = characterMode !== 'custom' || Boolean(await loadAvatar(loadConfig().customAvatarFile));
+      publishConfig(saveConfig({ characterMode }));
+      if (!hasAvatar) openSettings();
     },
-    {
-      label: '隐藏毛球',
-      click: () => {
-        mainWindow?.hide();
-        if (settingsWindow && !settingsWindow.isDestroyed()) {
-          settingsWindow.hide();
-        }
-      },
+    setAutoLaunch: autoLaunch => {
+      const next = saveConfig({ autoLaunch });
+      applyAutoLaunch(next.autoLaunch);
+      publishConfig(next);
     },
-    { type: 'separator' },
-    {
-      label: '连接语音通话',
-      click: () => {
-        mainWindow?.showInactive();
-        safeSend(mainWindow, 'pet:connect-command', 'connect');
-      },
+    settings: openSettings,
+    resetPosition: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const primary = screen.getPrimaryDisplay().workArea;
+      const size = getScaledPetSize(currentPetScale);
+      const x = Math.round(primary.x + primary.width - size.width - 20);
+      const y = Math.round(primary.y + primary.height - size.height - 12);
+      mainWindow.setBounds({ x, y, ...size });
+      positionPersistence.queue(x, y);
+      positionPersistence.flush();
+      showPet();
     },
-    {
-      label: '断开语音通话',
-      click: () => {
-        safeSend(mainWindow, 'pet:connect-command', 'disconnect');
-      },
-    },
-    { type: 'separator' },
-    {
-      label: '切换：小恶魔毛球',
-      click: () => {
-        const next = saveConfig({ characterMode: 'devil' });
-        safeSend(mainWindow, 'config:changed', next);
-        safeSend(settingsWindow, 'config:changed', next);
-      },
-    },
-    {
-      label: '切换：小天使毛球',
-      click: () => {
-        const next = saveConfig({ characterMode: 'angel' });
-        safeSend(mainWindow, 'config:changed', next);
-        safeSend(settingsWindow, 'config:changed', next);
-      },
-    },
-    {
-      label: '切换：自定义形象',
-      click: () => {
-        const cfg = loadConfig();
-        const hasAvatar = Boolean(readCustomAvatarDataUrl(cfg.customAvatarFile));
-        const next = saveConfig({ characterMode: 'custom' });
-        safeSend(mainWindow, 'config:changed', next);
-        safeSend(settingsWindow, 'config:changed', next);
-        if (!hasAvatar) {
-          mainWindow?.showInactive();
-          openOrToggleSettingsWindow();
-        }
-      },
-    },
-    { type: 'separator' },
-    {
-      label: '开机自动启动',
-      type: 'checkbox',
-      checked: currentCfg.autoLaunch,
-      click: (menuItem) => {
-        const next = saveConfig({ autoLaunch: menuItem.checked });
-        applyAutoLaunch(next.autoLaunch);
-        safeSend(mainWindow, 'config:changed', next);
-        safeSend(settingsWindow, 'config:changed', next);
-      },
-    },
-    {
-      label: '打开设置',
-      click: () => {
-        mainWindow?.showInactive();
-        openOrToggleSettingsWindow();
-      },
-    },
-    {
-      label: '重置到右下角',
-      click: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        const primary = screen.getPrimaryDisplay().workArea;
-        const sz = getScaledPetSize(currentPetScale);
-        const x = Math.round(primary.x + primary.width - sz.width - 20);
-        const y = Math.round(primary.y + primary.height - sz.height - 12);
-        mainWindow.setBounds({ x, y, width: sz.width, height: sz.height });
-        mainWindow.showInactive();
-        mainWindow.moveTop();
-      },
-    },
-    { type: 'separator' },
-    {
-      label: '退出老金桌宠',
-      click: () => {
-        isQuitting = true;
-        mossProxy?.gracefulClose();
-        app.quit();
-      },
-    },
-  ]);
+    checkUpdates: () => { showPet(); return updateService?.checkForUpdates(); },
+    installUpdate: () => { showPet(); return updateService?.installUpdate(); },
+    quit: quitPet,
+    onError: error => dialog.showErrorBox('操作未完成', error instanceof Error ? error.message : String(error)),
+  }));
 }
 
 function refreshTrayMenu(): void {
@@ -779,19 +789,46 @@ function createTray(): void {
 }
 
 function registerIpc(): void {
+  // Both renderers load the same local entry. Only the pet owns the transport and
+  // reports microphone/session state; settings issue commands to that owner.
+  const mainOnly = new Set([
+    'app:renderer-ready', 'window:set-ignore-mouse', 'window:set-top-interactive',
+    'window:set-quick-expr-open', 'pet:report-connection-status', 'pet:report-mic-level',
+    'moss:connect', 'moss:send-json', 'moss:send-binary', 'moss:disconnect',
+    'pet:context-menu',
+  ]);
+  const allowed = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent, channel: string): boolean => {
+    const windows = mainOnly.has(channel) ? [mainWindow] : [mainWindow, settingsWindow];
+    const ids = windows.filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
+      .map(win => win.webContents.id);
+    return !event.sender.isDestroyed() && isTrustedSender(event, ids, app.getAppPath(), isDev, devUrl);
+  };
+  const on = <T extends unknown[]>(channel: string, listener: (event: Electron.IpcMainEvent, ...args: T) => void): void => {
+    ipcMain.on(channel, (event, ...args: T) => {
+      if (!allowed(event, channel)) return;
+      try { listener(event, ...args); }
+      catch (error) { dialog.showErrorBox('操作未完成', error instanceof Error ? error.message : String(error)); }
+    });
+  };
+  const handle = <T extends unknown[], R>(channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: T) => R): void => {
+    ipcMain.handle(channel, (event, ...args: T) => {
+      if (!allowed(event, channel)) throw new Error('拒绝来自非应用页面的请求');
+      return listener(event, ...args);
+    });
+  };
   mossProxy = new MossLiveProxy({
-    onOpen: () => safeSend(mainWindow, 'moss:open'),
-    onJson: (msg) => safeSend(mainWindow, 'moss:json', msg),
-    onBinary: (bytes) => safeSend(mainWindow, 'moss:binary', bytes),
-    onClose: (code, reason) => safeSend(mainWindow, 'moss:close', { code, reason }),
-    onError: (message) => safeSend(mainWindow, 'moss:error', message),
+    onOpen: (connectionId) => safeSend(mainWindow, 'moss:open', { connectionId, data: undefined }),
+    onJson: (data, connectionId) => safeSend(mainWindow, 'moss:json', { connectionId, data }),
+    onBinary: (data, connectionId) => safeSend(mainWindow, 'moss:binary', { connectionId, data }),
+    onClose: (code, reason, connectionId) => safeSend(mainWindow, 'moss:close', { connectionId, data: { code, reason } }),
+    onError: (data, connectionId) => safeSend(mainWindow, 'moss:error', { connectionId, data }),
   });
 
-  ipcMain.on('app:renderer-ready', () => {
+  on('app:renderer-ready', () => {
     revealPetAndCloseSplash();
   });
 
-  ipcMain.on('window:set-ignore-mouse', (e, ignore: boolean) => {
+  on('window:set-ignore-mouse', (e, ignore: boolean) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win.isDestroyed() || win !== mainWindow) return;
     // Renderer can eagerly request non-ignoring; ignoring is governed safely by main hit-test loop
@@ -800,11 +837,11 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on('window:set-top-interactive', (_e, active: boolean) => {
+  on('window:set-top-interactive', (_e, active: boolean) => {
     petTopInteractive = Boolean(active);
   });
 
-  ipcMain.on('window:set-quick-expr-open', (_e, open: boolean) => {
+  on('window:set-quick-expr-open', (_e, open: boolean) => {
     petQuickExprOpen = Boolean(open);
   });
 
@@ -818,7 +855,7 @@ function registerIpc(): void {
     }
   };
 
-  ipcMain.on('window:drag-start', (e) => {
+  on('window:drag-start', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win.isDestroyed()) return;
     stopDrag(e.sender.id);
@@ -855,7 +892,7 @@ function registerIpc(): void {
     });
   });
 
-  ipcMain.on('window:drag-move', (e) => {
+  on('window:drag-move', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win.isDestroyed()) return;
     const sess = dragSessions.get(e.sender.id);
@@ -869,32 +906,34 @@ function registerIpc(): void {
     });
   });
 
-  ipcMain.on('window:drag-end', (e) => {
+  on('window:drag-end', (e) => {
     stopDrag(e.sender.id);
+    if (BrowserWindow.fromWebContents(e.sender) === mainWindow) positionPersistence.flush();
   });
 
-  ipcMain.handle('pet:step-scale', (_e, delta: number) => {
-    const nextScale = applyPetScale(currentPetScale + Number(delta || 0));
+  handle('window:get-visibility', e => isWindowVisible(BrowserWindow.fromWebContents(e.sender)));
+  handle('update:get-status', () => updateService!.getStatus());
+  handle('update:check', () => updateService!.checkForUpdates());
+  handle('update:download', () => updateService!.downloadUpdate());
+  handle('update:install', () => updateService!.installUpdate());
+  on('pet:context-menu', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    setMainIgnoreMouse(false);
+    createTrayMenu().popup({ window: mainWindow });
+  });
+
+  handle('pet:step-scale', (_e, delta: number) => {
+    const nextScale = normalizePetScale(currentPetScale + Number(delta || 0));
     const next = saveConfig({ petScale: nextScale });
+    applyPetScale(next.petScale);
     safeSend(mainWindow, 'config:changed', next);
     safeSend(settingsWindow, 'config:changed', next);
     return nextScale;
   });
 
-  ipcMain.on('window:set-always-on-top', (_e, flag: boolean) => {
-    const onTop = Boolean(flag);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.setAlwaysOnTop(onTop, 'screen-saver');
-    }
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.setAlwaysOnTop(onTop, 'screen-saver');
-    }
-    saveConfig({ alwaysOnTop: onTop });
-  });
+  handle('window:get-cursor', () => screen.getCursorScreenPoint());
 
-  ipcMain.handle('window:get-cursor', () => screen.getCursorScreenPoint());
-
-  ipcMain.handle('window:get-bounds', () => {
+  handle('window:get-bounds', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       const sz = getScaledPetSize(currentPetScale);
       return { x: 0, y: 0, width: sz.width, height: sz.height };
@@ -902,34 +941,29 @@ function registerIpc(): void {
     return mainWindow.getBounds();
   });
 
-  ipcMain.on('window:hide', () => {
-    mainWindow?.hide();
-    if (settingsWindow && !settingsWindow.isDestroyed()) {
-      settingsWindow.hide();
-    }
-  });
+  on('window:hide', hidePet);
 
-  ipcMain.on('settings:toggle', () => {
+  on('settings:toggle', () => {
     openOrToggleSettingsWindow();
   });
 
-  ipcMain.on('settings:close', () => {
+  on('settings:close', () => {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.hide();
       safeSend(mainWindow, 'settings:open-changed', false);
     }
   });
 
-  ipcMain.on('pet:set-preview-expr', (_e, expr: string | null) => {
+  on('pet:set-preview-expr', (_e, expr: string | null) => {
     safeSend(mainWindow, 'pet:preview-expr-changed', expr);
     safeSend(settingsWindow, 'pet:preview-expr-changed', expr);
   });
 
-  ipcMain.on('pet:connect-command', (_e, action: 'connect' | 'disconnect') => {
+  on('pet:connect-command', (_e, action: 'connect' | 'disconnect') => {
     safeSend(mainWindow, 'pet:connect-command', action);
   });
 
-  ipcMain.on(
+  on(
     'pet:report-connection-status',
     (_e, status: { state: string; detail?: string }) => {
       latestConnectionStatus = status;
@@ -937,49 +971,46 @@ function registerIpc(): void {
     }
   );
 
-  ipcMain.handle('pet:get-connection-status', () => latestConnectionStatus);
+  handle('pet:get-connection-status', () => latestConnectionStatus);
 
-  ipcMain.on('pet:report-mic-level', (_e, level: number) => {
-    safeSend(settingsWindow, 'pet:mic-level-changed', level);
+  on('pet:report-mic-level', (_e, level: number) => {
+    if (isWindowVisible(settingsWindow)) safeSend(settingsWindow, 'pet:mic-level-changed', level);
   });
 
-  ipcMain.on('app:quit', () => {
-    isQuitting = true;
-    mossProxy?.gracefulClose();
-    app.quit();
-  });
+  on('app:quit', quitPet);
 
-  ipcMain.on('app:open-external', (_e, url: string) => {
+  on('app:open-external', (_e, url: string) => {
     if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
       shell.openExternal(url);
     }
   });
 
-  ipcMain.handle('config:load', () => loadConfig());
-  ipcMain.handle('config:save', (_e, patch: Partial<StoredConfig>) => {
-    if (typeof patch.petScale === 'number') {
-      patch = { ...patch, petScale: applyPetScale(patch.petScale) };
-    }
+  handle('config:load', () => loadConfig());
+  handle('config:save', (_e, patch: Partial<StoredConfig>) => {
     const next = saveConfig(patch);
-    if (typeof patch.autoLaunch === 'boolean') {
-      applyAutoLaunch(next.autoLaunch);
-      refreshTrayMenu();
+    if (patch && typeof patch.petScale === 'number') applyPetScale(next.petScale);
+    if (patch && typeof patch.alwaysOnTop === 'boolean') {
+      for (const win of [mainWindow, settingsWindow]) {
+        if (win && !win.isDestroyed()) win.setAlwaysOnTop(next.alwaysOnTop, 'screen-saver');
+      }
     }
-    safeSend(mainWindow, 'config:changed', next);
-    safeSend(settingsWindow, 'config:changed', next);
+    if (patch && typeof patch.autoLaunch === 'boolean') {
+      applyAutoLaunch(next.autoLaunch);
+    }
+    publishConfig(next);
     return next;
   });
 
-  ipcMain.handle('avatar:load', () => {
+  handle('avatar:load', async () => {
     const cfg = loadConfig();
     const fileName = cfg.customAvatarFile || '';
     return {
       fileName,
-      dataUrl: readCustomAvatarDataUrl(fileName),
+      dataUrl: await loadAvatar(fileName),
     };
   });
 
-  ipcMain.handle('avatar:pick', async () => {
+  handle('avatar:pick', async () => {
     const owner =
       settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()
         ? settingsWindow
@@ -1001,46 +1032,31 @@ function registerIpc(): void {
       return { ok: false, canceled: true };
     }
 
-    const srcPath = result.filePaths[0];
-    const ext = path.extname(srcPath).toLowerCase();
-    if (!AVATAR_MIME_MAP[ext]) {
-      return { ok: false, error: '仅支持 PNG / WebP / GIF / JPG 格式图片' };
+    const userData = app.getPath('userData');
+    let candidate: { fileName: string; dataUrl: string } | undefined;
+    try {
+      candidate = await importCustomAvatar(userData, result.filePaths[0], validateAvatar);
+      const current = loadConfig();
+      // Commit the new reference before removing the previous owned file.
+      const next = saveConfig({ characterMode: 'custom', customAvatarFile: candidate.fileName });
+      removeCustomAvatar(userData, current.customAvatarFile);
+      safeSend(mainWindow, 'config:changed', next);
+      safeSend(settingsWindow, 'config:changed', next);
+      safeSend(mainWindow, 'avatar:changed', candidate.dataUrl);
+      safeSend(settingsWindow, 'avatar:changed', candidate.dataUrl);
+      return { ok: true, ...candidate };
+    } catch (error) {
+      if (candidate) removeCustomAvatar(userData, candidate.fileName);
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-
-    const stat = fs.statSync(srcPath);
-    if (!stat.isFile() || stat.size === 0) {
-      return { ok: false, error: '所选图片文件无效' };
-    }
-    if (stat.size > MAX_CUSTOM_AVATAR_BYTES) {
-      return { ok: false, error: '图片超过 8MB，请压缩后再导入' };
-    }
-
-    const destName = `custom-avatar${ext}`;
-    const destPath = path.join(app.getPath('userData'), destName);
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    removeSavedCustomAvatarFiles();
-    fs.copyFileSync(srcPath, destPath);
-
-    const dataUrl = readCustomAvatarDataUrl(destName);
-    const next = saveConfig({
-      characterMode: 'custom',
-      customAvatarFile: destName,
-    });
-    safeSend(mainWindow, 'config:changed', next);
-    safeSend(settingsWindow, 'config:changed', next);
-    safeSend(mainWindow, 'avatar:changed', dataUrl);
-    safeSend(settingsWindow, 'avatar:changed', dataUrl);
-    return { ok: true, fileName: destName, dataUrl: dataUrl ?? undefined };
   });
 
-  ipcMain.handle('avatar:clear', () => {
-    removeSavedCustomAvatarFiles();
+  handle('avatar:clear', () => {
     const current = loadConfig();
     const patch: Partial<StoredConfig> = { customAvatarFile: '' };
-    if (current.characterMode === 'custom') {
-      patch.characterMode = 'devil';
-    }
+    if (current.characterMode === 'custom') patch.characterMode = 'devil';
     const next = saveConfig(patch);
+    removeCustomAvatar(app.getPath('userData'), current.customAvatarFile);
     safeSend(mainWindow, 'config:changed', next);
     safeSend(settingsWindow, 'config:changed', next);
     safeSend(mainWindow, 'avatar:changed', null);
@@ -1048,29 +1064,24 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  ipcMain.handle('media:get-screen-sources', async () => {
+  handle('media:get-screen-sources', async () => {
     const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
     return sources.map((s) => ({ id: s.id, name: s.name }));
   });
 
-  ipcMain.handle('media:set-screen-source', (_e, sourceId: string) => {
+  handle('media:set-screen-source', (_e, sourceId: string) => {
+    if (typeof sourceId !== 'string') throw new Error('共享来源无效，请重新选择');
     preferredScreenSourceId = sourceId;
   });
 
-  ipcMain.handle('moss:fetch-voices', async (_e, apiKey: string, baseUrl?: string) => {
+  handle('moss:fetch-voices', async (_e, apiKey: string, baseUrl?: string) => {
     const key = (apiKey || '').trim();
     if (!key) {
       return { ok: false, voices: [], error: '请先填写 API Key' };
     }
     try {
-      let origin = 'https://api.mosi.cn';
-      if (baseUrl?.trim()) {
-        const cleaned = baseUrl
-          .trim()
-          .replace(/^wss:\/\//, 'https://')
-          .replace(/^ws:\/\//, 'http://');
-        origin = new URL(cleaned).origin;
-      }
+      const endpoint = baseUrl?.trim() || PROVIDER_DEFINITIONS['moss-live'].defaultBaseUrl;
+      const origin = new URL(endpoint.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://')).origin;
       const res = await fetch(`${origin}/v1/audio/voices?limit=50`, {
         headers: { Authorization: `Bearer ${key}` },
       });
@@ -1092,7 +1103,7 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on(
+  on(
     'moss:connect',
     (
       _e,
@@ -1102,18 +1113,19 @@ function registerIpc(): void {
         model?: string;
         protocol?: ProviderProtocol;
         user?: string;
+        connectionId?: string;
       }
     ) => {
       mossProxy?.connect(options);
     }
   );
-  ipcMain.on('moss:send-json', (_e, payload: Record<string, unknown>) => {
+  on('moss:send-json', (_e, payload: Record<string, unknown>) => {
     mossProxy?.sendJson(payload);
   });
-  ipcMain.on('moss:send-binary', (_e, bytes: Uint8Array) => {
+  on('moss:send-binary', (_e, bytes: Uint8Array) => {
     mossProxy?.sendBinary(bytes);
   });
-  ipcMain.on('moss:disconnect', () => {
+  on('moss:disconnect', () => {
     mossProxy?.gracefulClose();
   });
 }
@@ -1138,8 +1150,9 @@ app.whenReady().then(() => {
   registerIpc();
   createSplashWindow();
   createWindow();
+  createUpdateService();
   createTray();
-  // Pre-warm hidden settings window so clicking the gear icon opens in 0ms
+  // Pre-warm settings after the pet is visible to reduce its first-open delay.
   if (!isCapturePreview) {
     setTimeout(() => {
       if (!settingsWindow && !isQuitting) {
@@ -1160,6 +1173,10 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  positionPersistence.flush();
+  updateService?.dispose();
+  for (const drag of dragSessions.values()) clearInterval(drag.timer);
+  dragSessions.clear();
   stopPetHitTestLoop();
   if (splashWindow && !splashWindow.isDestroyed()) {
     splashWindow.destroy();

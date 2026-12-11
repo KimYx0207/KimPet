@@ -70,13 +70,23 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Media regression tests
+      - name: Regression tests
         run: npm test
 
       - name: Build installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: ${{ matrix.cmd }}
+
+      - name: Verify compiled entry and resources
+        run: npm run check:build
+
+      - name: Verify Windows update metadata and installer checksum
+        if: runner.os == 'Windows'
+        run: node scripts/check-update-manifest.cjs
+
+      - name: Electron UI interaction smoke test
+        run: npm run test:ui
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
@@ -86,6 +96,7 @@ jobs:
             release/*.exe
             release/*.dmg
             release/*.blockmap
+            release/latest.yml
           if-no-files-found: error
 
   release:
@@ -123,3 +134,5 @@ jobs:
           files: |
             release-artifacts/*.exe
             release-artifacts/*.dmg
+            release-artifacts/*.blockmap
+            release-artifacts/latest.yml

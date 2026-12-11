@@ -27,8 +27,10 @@ function installClientEnvironment(t) {
   const streams = [];
   const worklets = [];
   const revokedUrls = [];
+  const moduleBlobs = [];
   const calls = {};
   let nextId = 1;
+  let clock = 0;
   let getUserMedia = async () => makeStream();
   let addModule = async () => {};
   let createContextError = null;
@@ -70,9 +72,11 @@ function installClientEnvironment(t) {
     }
   }
   class FakeAudioWorkletNode {
-    constructor(ctx) {
+    constructor(ctx, name, options) {
       assert.notEqual(ctx.state, 'closed', 'cannot create a worklet on a closed context');
       Object.assign(this, makeNode());
+      this.name = name;
+      this.options = options;
       this.port = { messages: [], onmessage: null, closed: 0,
         postMessage(msg) { this.messages.push(msg); }, close() { this.closed += 1; } };
       worklets.push(this);
@@ -91,15 +95,21 @@ function installClientEnvironment(t) {
   }
   setGlobal('window', {
     mosspuff: api,
-    setInterval: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; },
+    setInterval: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms, at: clock + ms, repeat: true }); return id; },
     clearInterval: (id) => timers.delete(id),
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms, at: clock + ms, repeat: false }); return id; },
+    clearTimeout: (id) => timers.delete(id),
   });
   setGlobal('navigator', { mediaDevices: {
     getUserMedia: (constraints) => { micRequests.push(constraints); return getUserMedia(constraints); },
   } });
   setGlobal('AudioContext', FakeAudioContext);
   setGlobal('AudioWorkletNode', FakeAudioWorkletNode);
-  t.mock.method(URL, 'createObjectURL', () => `blob:test-${nextId++}`);
+  t.mock.method(URL, 'createObjectURL', (blob) => {
+    const url = `blob:test-${nextId++}`;
+    moduleBlobs.push({ url, blob });
+    return url;
+  });
   t.mock.method(URL, 'revokeObjectURL', (url) => revokedUrls.push(url));
   const restore = () => {
     for (const [name, desc] of saved) {
@@ -108,13 +118,27 @@ function installClientEnvironment(t) {
     }
   };
   return {
-    json, binary, events, timers, audioContexts, micRequests, streams, worklets, revokedUrls, calls,
+    json, binary, events, timers, audioContexts, micRequests, streams, worklets, revokedUrls, moduleBlobs, calls,
     makeStream, restore,
     emit: (kind, msg) => { for (const fn of [...events.get(kind)]) fn(msg); },
     setGetUserMedia: (fn) => { getUserMedia = fn; },
     setAddModule: (fn) => { addModule = fn; },
     setContextError: (err) => { createContextError = err; },
     setResume: (fn) => { contextState = 'suspended'; resume = fn; },
+    advance: (ms) => {
+      const end = clock + ms;
+      while (true) {
+        const next = [...timers.entries()].filter(([, item]) => item.at <= end)
+          .sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        const [id, item] = next;
+        clock = item.at;
+        if (item.repeat) item.at += item.ms;
+        else timers.delete(id);
+        item.fn();
+      }
+      clock = end;
+    },
   };
 }
 
@@ -123,7 +147,7 @@ function callbacks() {
   const handlers = {};
   for (const name of ['onConnectionChange', 'onTranscriptChange', 'onAudioLevel', 'onMicLevel',
     'onUserSpeechChange', 'onAssistantSpeakingChange', 'onInterrupted', 'onToolActivity',
-    'onModelExpression', 'onVideoStateChange', 'onError']) {
+    'onModelExpression', 'onVideoStateChange', 'onMediaStateChange', 'onError']) {
     observed[name] = [];
     handlers[name] = (...args) => observed[name].push(args);
   }

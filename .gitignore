@@ -33,3 +33,6 @@ Desktop.ini
 .idea/
 coverage/
 .eslintcache
+
+# Local task planning checkpoints
+.planning/

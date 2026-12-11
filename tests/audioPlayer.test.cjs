@@ -176,6 +176,35 @@ test('interruption discards an unpaired context without reporting it played', as
   player.dispose();
 });
 
+test('a stopped response cannot resume from a late context and PCM pair, while the next reply still plays', async (t) => {
+  const { player, ctx, events } = await setup(t);
+  player.enqueueContext(meta('playing'));
+  player.enqueuePcmBinary(pcm());
+  ctx.currentTime = 0.2;
+  player.stopResponse('run-1', 'turn-1');
+  player.enqueueContext(meta('late-after-stop'));
+  player.enqueuePcmBinary(pcm());
+  player.markAudioDone('run-1', 'turn-1');
+  player.enqueueContext(meta('new-reply', 'run-2', 'turn-2'));
+  player.enqueuePcmBinary(pcm());
+  assert.equal(ctx.sources.length, 2, 'late canceled audio must not allocate or schedule another source');
+  assert.ok(Math.abs(ctx.sources[1].startedAt - 0.215) < 1e-12);
+  assert.deepEqual(receipts(events), [['stopped', 'run-1', 'turn-1', 185]]);
+  player.dispose();
+});
+
+test('stopping the same response twice preserves one accurate stopped receipt', async (t) => {
+  const { player, ctx, events } = await setup(t);
+  player.enqueueContext(meta('playing'));
+  player.enqueuePcmBinary(pcm());
+  ctx.currentTime = 0.2;
+  player.stopResponse('run-1', 'turn-1');
+  player.stopResponse('run-1', 'turn-1');
+  assert.deepEqual(receipts(events), [['stopped', 'run-1', 'turn-1', 185]]);
+  assert.equal(ctx.sources[0].stopCalls, 1);
+  player.dispose();
+});
+
 test('a fully elapsed chunk is acknowledged before playback.stopped even if its ended event is delayed', async (t) => {
   const { player, ctx, events } = await setup(t);
   const chunk = meta('finished');
@@ -272,6 +301,24 @@ test('direct 24 kHz audio keeps its sample rate and does not emit MOSS playback 
   player.enqueueDirectPcm(pcm(1, 24000));
   player.stopAll();
   assert.deepEqual(receipts(events), []);
+  player.dispose();
+});
+
+test('direct PCM metadata reports completed chunks and the interrupted current part without changing playback rate', async (t) => {
+  const { player, ctx, events } = await setup(t);
+  const first = { ...meta('direct-1', 'openai-run', 'openai-item'), duration_ms: 1000 };
+  const second = { ...meta('direct-2', 'openai-run', 'openai-item'), duration_ms: 1000 };
+  player.enqueueDirectPcm(pcm(1, 24000), 24000, first);
+  player.enqueueDirectPcm(pcm(1, 24000), 24000, second);
+  player.markAudioDone('openai-run', 'openai-item');
+  assert.deepEqual(receipts(events), []);
+  ctx.sources[0].finish();
+  ctx.currentTime = 1.265;
+  player.stopResponse('openai-run', 'openai-item');
+  assert.equal(ctx.sources[1].buffer.sampleRate, 24000);
+  assert.deepEqual(receipts(events), [
+    ['chunk', first], ['stopped', 'openai-run', 'openai-item', 250],
+  ]);
   player.dispose();
 });
 

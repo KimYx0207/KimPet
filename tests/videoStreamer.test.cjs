@@ -94,6 +94,7 @@ test('camera and screen run simultaneously with independent limits and packet ta
   camera.streamer.stop();
   assert.equal(screen.streamer.isRunning(), true);
   assert.equal(screenEncoder.closedCount, 0);
+  env.tickIntervals();
   screenEncoder.emit();
   assert.equal(screen.packets.length, 2);
 });
@@ -413,4 +414,15 @@ test('missing metadata still uses the existing HD fallback dimensions after 600 
   assert.equal(env.encoders[0].configs[0].height, 1080);
   assert.equal(env.timers.size, 0);
   assert.equal(env.videos[0].onloadedmetadata, null);
+});
+
+test('packets preserve the audio sample clock at capture despite delayed encoder output', async (t) => {
+  const env = installVideoEnvironment(t);
+  let audioSamples = 16000n;
+  const { streamer, packets } = createStreamer(t, 'screen', { getSampleCount16k: () => audioSamples });
+  await streamer.start(negotiated);
+  audioSamples = 32000n;
+  env.encoders[0].callbacks.output({ timestamp: env.frames[0].options.timestamp,
+    byteLength: 1, type: 'key', copyTo: (dst) => dst.set([1]) });
+  assert.equal(new DataView(packets[0].buffer).getBigUint64(1, true), 16000n);
 });
