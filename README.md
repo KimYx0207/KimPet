@@ -57,7 +57,7 @@
 - **30 套原创发光表情系统**：覆盖核心语音、喜悦亲密、情绪反应、日常视觉与状态工具五大类；对话、思考、打断、休眠与连戳交互会自动切换表情，也可右键毛球或点底部星星按钮手动试玩。
 - **多形态外观、自定义形象与自由缩放**：支持「小恶魔」「小天使」「纯毛球（5 套配色）」与**自定义本地图片 / 动图（PNG / WebP / GIF / JPG，支持原图透明轮廓与圆形徽章裁切）**；默认 78% 精致尺寸，支持**鼠标停在桌宠上滚轮直接缩放（50%–140%）**或在设置窗调整，且对话文字区始终保持 `1:1` 清晰尺寸不随缩小变糊。
 - **真正轻量无打扰的桌面体验**：
-  - 托盘 / 菜单栏常驻，不占任务栏与 Dock 栏；
+  - 托盘 / 菜单栏常驻，不占任务栏与 Dock 栏，默认支持开机自动启动（可在设置或托盘菜单随时开关）；
   - 单实例防多开（重复启动自动唤醒已有毛球）；
   - 启动动画就绪后自动出现，设置侧边窗后台预热即点即开；
   - 头顶字幕气泡在对话静默 5 秒后自动收起（悬停可暂停隐藏）。
@@ -66,48 +66,49 @@
 
 ## 快速开始
 
-### 环境要求
+### 方式一：直接下载安装包（推荐，无需安装 Node.js）
 
-- **Node.js 20+**（推荐 Node.js 22 / 24）
-- **Windows 10 / 11** 或 **macOS 12+**
+前往 [**GitHub Releases**](https://github.com/KimYx0207/KimPet/releases/latest) 下载对应系统的成品程序：
 
-### 1. 克隆并安装依赖
+- **Windows**：
+  - `KimPet-x.x.x-Win-Setup.exe` — 标准中文安装向导（推荐，自动创建桌面快捷方式，默认支持开机自启）
+  - `KimPet-x.x.x-Win-Portable.exe` — 免安装绿色单文件版，下载即用
+- **macOS**：
+  - `KimPet-x.x.x-Mac-arm64.dmg` — Apple Silicon（M1 / M2 / M3 / M4）
+  - `KimPet-x.x.x-Mac-x64.dmg` — Intel 芯片
+  - *首次打开未签名的开源版本时，如系统提示“无法验证开发者”，右键应用选择「打开」或在「系统设置 → 隐私与安全性」中点击「仍要打开」即可。*
+
+### 方式二：从源码运行 / 本地打包（开发者）
+
+**环境要求**：Node.js 20+（推荐 Node.js 22 / 24），Windows 10/11 或 macOS 12+。
 
 ```bash
 git clone https://github.com/KimYx0207/KimPet.git
 cd KimPet
 npm install
+npm start
 ```
 
 > 提示：如果某些环境下 `npm install` 禁用了 postinstall 脚本，请补执行 `node node_modules/electron/install.js`。
 
-### 2. 启动桌宠
-
-**方式 A：命令行启动（Windows / macOS 通用）**
+其他常用脚本：
 
 ```bash
-npm start
+npm run dev       # Vite + Electron 热更新开发模式
+npm run dist:win  # 本地打包 Windows 安装包与便携版（输出到 release/）
+npm run dist:mac  # 本地打包 macOS dmg 安装包（输出到 release/）
 ```
 
-开发热更新模式：
+也可直接双击根目录脚本启动：Windows 双击 `启动毛球.bat`；macOS 执行一次 `chmod +x start-mac.command` 后双击运行。
 
-```bash
-npm run dev
-```
-
-**方式 B：双击一键脚本**
-
-- **Windows**：直接双击项目根目录下的 `启动毛球.bat`
-- **macOS**：首次赋予权限 `chmod +x start-mac.command`，之后双击 `start-mac.command`
-
-### 3. 配置你的第一个接口
+### 配置你的第一个接口
 
 1. 点击毛球下方胶囊栏最右侧的 **设置图标**（或在系统托盘图标右键点击「打开设置」）。
 2. 在「接口与连接」页选择默认接口，或点击右上角 **+ 添加接口** 新建自定义配置：
    - **MOSS-Live 1.1**：协议选 `MOSS-Live 全双工`，Base URL 填 `wss://api.mosi.cn/v1/realtime`，模型填 `moss-live-1.1`；
    - **OpenAI Realtime / 兼容中转站**：协议选 `OpenAI Realtime`，Base URL 填 `wss://api.openai.com/v1/realtime` 或你的中转地址，模型填对应实时模型 ID；
    - **自定义 WebSocket**：协议选 `自定义 WebSocket`，填写自定义地址与 Key。
-3. 填入你的 `API Key`，点击 **保存并立即连接** 即可直接开口对话。
+3. 点击 `API Key` 旁的 **获取 Key** 可直达控制台；填入后点击 **保存并立即连接** 即可开口对话。
 
 ---
 
@@ -120,7 +121,7 @@ npm run dev
 | **单击毛球** | 摸头互动，触发开心眯眼表情 |
 | **快速连戳 4 下** | 触发晕眩转圈彩蛋表情 |
 | **右键毛球** | 打开 / 收起常用表情速切栏 |
-| **系统托盘右键** | 显示/隐藏毛球、连接/断开通话、切换小恶魔/小天使、重置位置、退出 |
+| **系统托盘右键** | 显示/隐藏毛球、连接/断开通话、切换小恶魔/小天使/自定义形象、开关开机自启、重置位置、退出 |
 
 ---
 

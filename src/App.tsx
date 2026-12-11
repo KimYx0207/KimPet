@@ -46,15 +46,16 @@ const FALLBACK_CONFIG: StoredConfig = {
   petScale: 0.78,
   scenarioPreset: 'normal',
   scenarioDescription: '个人书桌日常对话',
-  personaName: '毛球',
+  personaName: 'Mochi',
   personaPrompt:
-    '你是一只住在用户电脑桌面上的小毛球桌宠，名字叫毛球。',
+    '你是一只住在用户电脑桌面上的毛茸茸小毛球桌宠，名字叫 Mochi（毛球）。',
   instructions: '每次回复尽量简洁自然。',
   replyLanguage: 'zh',
   idleTimeoutS: 20,
   wakePolicy: 'speech_and_vision',
   showSubtitles: true,
   alwaysOnTop: true,
+  autoLaunch: true,
 };
 
 function getInitialModeOverride(): CharacterMode | null {

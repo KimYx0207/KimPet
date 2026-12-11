@@ -57,7 +57,7 @@ Living cleanly in your system tray / menu bar as an animated cartoon fluff-ball,
 - **30 Original Luminous Expressions**: Five expression categories covering voice states, warmth, reactions, vision, and tool states. Expressions switch automatically during conversation, standby, and pokes—or preview any of them manually via right-click or the dock sparkle button.
 - **Built-in Modes, Custom Avatars & Smart Scaling**: Switch between **Devil**, **Angel**, **Classic (5 fur palettes)**, and **Custom Image / Animated GIF** (PNG / WebP / GIF / JPG with transparent cutout or circular badge crop). Defaults to a compact `78%` scale and resizes smoothly (`50%–140%`) via **mouse wheel over the pet** or Settings, while keeping speech bubbles crisp at `1:1` scale.
 - **Unobtrusive Native Desktop UX**:
-  - Runs purely in the Windows system tray / macOS menu bar (hidden from taskbar & Dock);
+  - Runs purely in the Windows system tray / macOS menu bar (hidden from taskbar & Dock), with Launch at Login enabled by default (toggleable in Settings or tray menu);
   - Single-instance lock (re-launching wakes the existing pet instead of spawning duplicates);
   - Startup splash animation and pre-warmed side settings window for instant opening;
   - Speech subtitle bubble auto-hides after 5 seconds of quiet (pauses on hover).
@@ -66,48 +66,49 @@ Living cleanly in your system tray / menu bar as an animated cartoon fluff-ball,
 
 ## Quick Start
 
-### Requirements
+### Option 1: Download Prebuilt Installer (Recommended, No Node.js Required)
 
-- **Node.js 20+** (Node.js 22 / 24 recommended)
-- **Windows 10 / 11** or **macOS 12+**
+Grab the latest build from [**GitHub Releases**](https://github.com/KimYx0207/KimPet/releases/latest):
 
-### 1. Clone & Install
+- **Windows**:
+  - `KimPet-x.x.x-Win-Setup.exe` — Standard installer with desktop shortcut and launch-at-login support
+  - `KimPet-x.x.x-Win-Portable.exe` — Single-file portable executable, zero installation
+- **macOS**:
+  - `KimPet-x.x.x-Mac-arm64.dmg` — Apple Silicon (M1 / M2 / M3 / M4)
+  - `KimPet-x.x.x-Mac-x64.dmg` — Intel Macs
+  - *Note: Releases are unsigned open-source builds. On first launch on macOS, right-click the app and choose **Open** (or allow it in **System Settings → Privacy & Security**).*
+
+### Option 2: Run from Source / Build Locally (Developers)
+
+**Requirements**: Node.js 20+ (22 / 24 recommended), Windows 10/11 or macOS 12+.
 
 ```bash
 git clone https://github.com/KimYx0207/KimPet.git
 cd KimPet
 npm install
+npm start
 ```
 
 > Note: If postinstall scripts are disabled in your npm setup, run `node node_modules/electron/install.js` once.
 
-### 2. Launch
-
-**Option A: CLI (Windows & macOS)**
+Additional scripts:
 
 ```bash
-npm start
+npm run dev       # Vite + Electron hot-reload dev mode
+npm run dist:win  # Build Windows NSIS Setup + Portable .exe into release/
+npm run dist:mac  # Build macOS arm64 + x64 .dmg into release/
 ```
 
-Development mode with live reload:
+You can also use the one-click launchers: double-click `启动毛球.bat` on Windows, or run `chmod +x start-mac.command` once and double-click `start-mac.command` on macOS.
 
-```bash
-npm run dev
-```
-
-**Option B: One-Click Launchers**
-
-- **Windows**: Double-click `启动毛球.bat` in the project root
-- **macOS**: Run `chmod +x start-mac.command` once, then double-click `start-mac.command`
-
-### 3. Configure Your API Provider
+### Configure Your API Provider
 
 1. Click the **Settings (gear)** icon on the right side of the pet's bottom dock (or right-click the tray icon and choose **Open Settings**).
 2. Under **API & Connection**, pick a default profile or click **+ Add Provider**:
    - **MOSS-Live 1.1**: Protocol `MOSS-Live`, Base URL `wss://api.mosi.cn/v1/realtime`, Model `moss-live-1.1`;
    - **OpenAI Realtime / Compatible Proxy**: Protocol `OpenAI Realtime`, Base URL `wss://api.openai.com/v1/realtime` (or your relay URL), plus your realtime model ID;
    - **Custom WebSocket**: Protocol `Custom WebSocket`, custom URL & key.
-3. Paste your `API Key` and click **Save & Connect Now**, then start speaking right away.
+3. Click the shortcut next to `API Key` to jump straight to the provider console, paste your key, and click **Save & Connect Now**.
 
 ---
 
@@ -120,7 +121,7 @@ npm run dev
 | **Single click** | Pet/pat interaction (`beam` smiling reaction) |
 | **Rapid 4× clicks** | Triggers the dizzy spiral easter-egg expression |
 | **Right-click the pet** | Toggle the quick expression bar |
-| **Right-click tray icon** | Show/hide pet, connect/disconnect, switch Devil/Angel, reset position, quit |
+| **Right-click tray icon** | Show/hide pet, connect/disconnect, switch Devil/Angel/Custom, toggle launch at login, reset position, quit |
 
 ---
 

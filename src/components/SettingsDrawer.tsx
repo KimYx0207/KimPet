@@ -125,7 +125,7 @@ const FALLBACK_CONFIG: StoredConfig = {
   petScale: 0.78,
   scenarioPreset: 'normal',
   scenarioDescription: '个人书桌日常对话',
-  personaName: '毛球',
+  personaName: 'Mochi',
   personaPrompt: '',
   instructions: '',
   replyLanguage: 'zh',
@@ -133,6 +133,7 @@ const FALLBACK_CONFIG: StoredConfig = {
   wakePolicy: 'speech_and_vision',
   showSubtitles: true,
   alwaysOnTop: true,
+  autoLaunch: true,
 };
 
 const KimBrandBadge: React.FC<{ size?: number }> = ({ size = 22 }) => (
@@ -792,6 +793,14 @@ export const SettingsWindowApp: React.FC = () => {
                     }}
                   />
                   窗口置顶
+                </label>
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={config.autoLaunch ?? true}
+                    onChange={(e) => handleSave({ autoLaunch: e.target.checked })}
+                  />
+                  开机自动启动
                 </label>
               </div>
             </div>

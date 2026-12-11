@@ -20,7 +20,10 @@
     "build:renderer": "vite build",
     "build": "tsc --noEmit && npm run build:electron && npm run build:renderer",
     "start": "npm run build && electron .",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -36,8 +39,82 @@
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.2",
     "electron": "^37.10.3",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "dev.aiking.kimpet",
+    "productName": "KimPet",
+    "copyright": "Copyright © 2026 Kim",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "老金桌宠 (KimPet)",
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "language": "2052",
+      "runAfterFinish": true,
+      "artifactName": "${productName}-${version}-Win-Setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Win-Portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png",
+      "identity": null,
+      "artifactName": "${productName}-${version}-Mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "老金桌宠 (KimPet) 需要使用麦克风进行实时语音对话。",
+        "NSCameraUsageDescription": "老金桌宠 (KimPet) 需要使用摄像头识别你的画面。"
+      }
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "KimYx0207",
+      "repo": "KimPet"
+    }
   }
 }

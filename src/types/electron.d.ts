@@ -75,6 +75,7 @@ export interface StoredConfig {
   wakePolicy: 'speech' | 'speech_and_vision' | 'none';
   showSubtitles: boolean;
   alwaysOnTop: boolean;
+  autoLaunch: boolean;
   windowX?: number;
   windowY?: number;
 }

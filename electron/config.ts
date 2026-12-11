@@ -37,6 +37,7 @@ export interface StoredConfig {
   wakePolicy: 'speech' | 'speech_and_vision' | 'none';
   showSubtitles: boolean;
   alwaysOnTop: boolean;
+  autoLaunch: boolean;
   windowX?: number;
   windowY?: number;
 }
@@ -76,9 +77,9 @@ export const DEFAULT_CONFIG: StoredConfig = {
   petScale: 0.78,
   scenarioPreset: 'normal',
   scenarioDescription: '个人书桌日常对话',
-  personaName: '毛球',
+  personaName: 'Mochi',
   personaPrompt:
-    '你是一只住在用户电脑桌面上的小毛球桌宠，名字叫毛球。你说话活泼可爱、自然口语化、简短有灵气，像真正的陪伴搭档，不念稿子，不用机械客服语气。',
+    '你是一只住在用户电脑桌面上的毛茸茸小毛球桌宠，名字叫 Mochi（毛球）。你说话活泼可爱、自然口语化、简短有灵气，像真正的陪伴搭档，不念稿子，不用机械客服语气。',
   instructions:
     '每次回复尽量简洁自然（1到3句话为主），像朋友聊天一样。当情绪有明显变化时，可以顺手调用 set_expression 切换你的眼神表情。如果开启了摄像头或屏幕共享，看到有趣或值得提醒的画面时可以自然主动搭话。',
   replyLanguage: 'zh',
@@ -86,6 +87,7 @@ export const DEFAULT_CONFIG: StoredConfig = {
   wakePolicy: 'speech_and_vision',
   showSubtitles: true,
   alwaysOnTop: true,
+  autoLaunch: true,
 };
 
 function getConfigPath(): string {
@@ -151,18 +153,45 @@ export function loadConfig(): StoredConfig {
 
   const active = providers.find((p) => p.id === activeProviderId) ?? providers[0];
 
-  return {
+  // One-time cleanup for legacy saved configs that still carried the old MossPuff persona name
+  let personaName = fileData.personaName ?? DEFAULT_CONFIG.personaName;
+  let personaPrompt = fileData.personaPrompt ?? DEFAULT_CONFIG.personaPrompt;
+  let migratedLegacyPersona = false;
+  if (typeof personaPrompt === 'string' && /MossPuff/i.test(personaPrompt)) {
+    personaPrompt = personaPrompt
+      .replace(/名字叫毛球[（(]MossPuff[）)]/gi, '名字叫 Mochi（毛球）')
+      .replace(/MossPuff/gi, 'Mochi');
+    if (personaName === '毛球') {
+      personaName = 'Mochi';
+    }
+    migratedLegacyPersona = true;
+  }
+
+  const merged: StoredConfig = {
     ...DEFAULT_CONFIG,
     ...fileData,
     providers,
     activeProviderId,
     apiKey: active.apiKey || legacyKey,
     model: active.model || DEFAULT_CONFIG.model,
+    personaName,
+    personaPrompt,
+    autoLaunch: typeof fileData.autoLaunch === 'boolean' ? fileData.autoLaunch : true,
     petScale:
       typeof fileData.petScale === 'number' && Number.isFinite(fileData.petScale)
         ? Math.max(0.5, Math.min(1.4, fileData.petScale))
         : DEFAULT_CONFIG.petScale,
   };
+
+  if (migratedLegacyPersona && fs.existsSync(configPath)) {
+    try {
+      fs.writeFileSync(configPath, JSON.stringify(merged, null, 2), 'utf-8');
+    } catch {
+      // ignore if config file is temporarily read-only
+    }
+  }
+
+  return merged;
 }
 
 export function saveConfig(patch: Partial<StoredConfig>): StoredConfig {

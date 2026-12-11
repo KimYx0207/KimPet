@@ -787,7 +787,7 @@ export class MossLiveClient {
     const sessionPayload: Record<string, unknown> = {
       reply_language: cfg.replyLanguage || 'zh',
       persona: {
-        name: cfg.personaName || '毛球',
+        name: cfg.personaName || 'Mochi',
         prompt: cfg.personaPrompt || '',
       },
       instructions: cfg.instructions || '',

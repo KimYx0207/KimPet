@@ -622,11 +622,34 @@ function openOrToggleSettingsWindow(): void {
   safeSend(mainWindow, 'settings:open-changed', true);
 }
 
-function createTray(): void {
-  tray = new Tray(createTrayIcon());
-  tray.setToolTip('老金桌宠 · 关注公众号“老金带你玩AI”');
+function applyAutoLaunch(enabled: boolean): void {
+  if (isCapturePreview) return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  try {
+    if (app.isPackaged) {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+        openAsHidden: false,
+      });
+    } else if (process.platform === 'win32') {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+        path: process.execPath,
+        args: [path.resolve(app.getAppPath())],
+      });
+    } else {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+      });
+    }
+  } catch {
+    // ignore restricted environments where login item registration fails
+  }
+}
 
-  const menu = Menu.buildFromTemplate([
+function createTrayMenu(): Menu {
+  const currentCfg = loadConfig();
+  return Menu.buildFromTemplate([
     {
       label: '显示 / 置前毛球',
       click: () => {
@@ -692,6 +715,17 @@ function createTray(): void {
     },
     { type: 'separator' },
     {
+      label: '开机自动启动',
+      type: 'checkbox',
+      checked: currentCfg.autoLaunch,
+      click: (menuItem) => {
+        const next = saveConfig({ autoLaunch: menuItem.checked });
+        applyAutoLaunch(next.autoLaunch);
+        safeSend(mainWindow, 'config:changed', next);
+        safeSend(settingsWindow, 'config:changed', next);
+      },
+    },
+    {
       label: '打开设置',
       click: () => {
         mainWindow?.showInactive();
@@ -721,8 +755,18 @@ function createTray(): void {
       },
     },
   ]);
+}
 
-  tray.setContextMenu(menu);
+function refreshTrayMenu(): void {
+  if (tray && !tray.isDestroyed()) {
+    tray.setContextMenu(createTrayMenu());
+  }
+}
+
+function createTray(): void {
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip('老金桌宠 · 关注公众号“老金带你玩AI”');
+  tray.setContextMenu(createTrayMenu());
   tray.on('click', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isVisible()) {
@@ -917,6 +961,10 @@ function registerIpc(): void {
       patch = { ...patch, petScale: applyPetScale(patch.petScale) };
     }
     const next = saveConfig(patch);
+    if (typeof patch.autoLaunch === 'boolean') {
+      applyAutoLaunch(next.autoLaunch);
+      refreshTrayMenu();
+    }
     safeSend(mainWindow, 'config:changed', next);
     safeSend(settingsWindow, 'config:changed', next);
     return next;
@@ -1085,6 +1133,7 @@ app.whenReady().then(() => {
     app.dock?.hide();
   }
   Menu.setApplicationMenu(null);
+  applyAutoLaunch(loadConfig().autoLaunch);
   setupPermissions();
   registerIpc();
   createSplashWindow();
