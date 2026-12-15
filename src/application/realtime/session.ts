@@ -59,6 +59,7 @@ export class RealtimeSession {
   private config: StoredConfig | null = null;
   private activeProtocol: ProviderProtocol = 'moss-live';
   private sessionId: string | null = null;
+  private memoryState: 'off' | 'requested' | 'active' | 'unconfirmed' = 'off';
   private connectionState: ConnectionState = 'disconnected';
   private taggedModeEnabled = false;
   private negotiatedVideo: NegotiatedVideoParams | null = null;
@@ -179,6 +180,9 @@ export class RealtimeSession {
     const generation = this.connectionGeneration;
     this.config = config;
     this.activeProtocol = provider.protocol;
+    // Keep the handshake and attach request paired even if settings change while connecting.
+    const memoryUser = provider.mossMemory?.enabled ? provider.mossMemory.userId : undefined;
+    this.memoryState = memoryUser ? 'requested' : 'off';
     this.taggedModeEnabled = false;
     this.negotiatedVideo = null;
     this.mediaConfigureRetried = false;
@@ -206,6 +210,7 @@ export class RealtimeSession {
       this.bindIpcListeners(generation);
       window.mosspuff.mossConnect({
         apiKey: key, baseUrl: provider.baseUrl, model: provider.model, protocol: provider.protocol,
+        ...(memoryUser && { user: memoryUser }),
       });
     } catch (error) {
       if (generation === this.connectionGeneration) {
@@ -241,6 +246,7 @@ export class RealtimeSession {
     if (notifyTransport && this.connectionState !== 'disconnected') window.mosspuff.mossDisconnect();
     this.unbindIpcListeners();
     this.sessionId = null;
+    this.memoryState = 'off';
     this.activeRunId = null;
     this.activeTurnId = null;
     this.displayedReply = null;
@@ -375,7 +381,10 @@ export class RealtimeSession {
           // configuration acknowledgment before opening the microphone.
           return;
         }
-        window.mosspuff.mossSendJson({ action: 'attach_session', session_id: null });
+        window.mosspuff.mossSendJson({
+          action: 'attach_session', session_id: null,
+          ...(this.memoryState === 'requested' && { memory_scope: 'user' }),
+        });
         this.startPing();
       }),
       window.mosspuff.onMossJson((message) => {
@@ -418,6 +427,9 @@ export class RealtimeSession {
 
     switch (action) {
       case 'session_attached': {
+        if (this.memoryState === 'requested') {
+          this.memoryState = data.memory_scope === 'user' ? 'active' : 'unconfirmed';
+        }
         this.sessionId = String(data.session_id || '');
         const cfg = this.config;
         if (!cfg) return;
@@ -684,6 +696,10 @@ export class RealtimeSession {
         const errObj = (data.error as Record<string, unknown> | undefined) ?? {};
         const code = String(errObj.code || '');
         const errMsg = String(errObj.message || '服务端返回错误');
+        if (this.memoryState === 'requested' && code.includes('memory_scope')) {
+          this.failConnection('长期记忆配置失败，请关闭长期记忆后重试 · ' + errMsg);
+          return;
+        }
         this.callbacks.onError(code ? `[${code}] ${errMsg}` : errMsg);
         break;
       }
@@ -948,6 +964,10 @@ export class RealtimeSession {
 
   private setState(state: ConnectionState, detail?: string): void {
     this.connectionState = state;
+    if (state === 'connected' || state === 'paused') {
+      if (this.memoryState === 'active') detail = `${detail} · 长期记忆已启用`;
+      if (this.memoryState === 'unconfirmed') detail = `${detail} · 接口未确认长期记忆`;
+    }
     this.callbacks.onConnectionChange(state, detail);
   }
 

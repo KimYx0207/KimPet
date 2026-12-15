@@ -57,6 +57,18 @@ function choice<T extends string>(value: unknown, values: readonly T[], fallback
   return values.includes(value as T) ? value as T : fallback;
 }
 
+// A manually supplied user would override the local identity in the WebSocket proxy.
+export function mossMemoryIssue(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl.trim());
+    if (url.protocol !== 'wss:' && url.protocol !== 'https:') throw new Error();
+    if (url.searchParams.has('user')) return '请先移除 Base URL 中的 user 参数，以免混用记忆身份。';
+    return '';
+  } catch {
+    return '长期记忆需要有效的 wss:// 或 https:// 接口地址。';
+  }
+}
+
 export function normalizeConfig(input: unknown, envMossKey = ''): StoredConfig {
   const data = record(input);
   const defaults = createDefaultConfig();
@@ -70,9 +82,16 @@ export function normalizeConfig(input: unknown, envMossKey = ''): StoredConfig {
     const protocol = item.protocol as ApiProviderProfile['protocol'];
     const definition = PROVIDER_DEFINITIONS[protocol];
     seen.add(item.id);
-    providers.push({ id: item.id, name: text(item.name, definition.name), protocol,
+    const provider: ApiProviderProfile = { id: item.id, name: text(item.name, definition.name), protocol,
       baseUrl: text(item.baseUrl, definition.defaultBaseUrl), apiKey: text(item.apiKey, ''),
-      model: text(item.model, definition.defaultModel) });
+      model: text(item.model, definition.defaultModel) };
+    const memory = record(item.mossMemory);
+    const baseUrl = provider.baseUrl.trim();
+    if (protocol === 'moss-live' && memory.baseUrl === baseUrl && !mossMemoryIssue(baseUrl)
+      && typeof memory.userId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(memory.userId)) {
+      provider.mossMemory = { enabled: memory.enabled === true, userId: memory.userId, baseUrl };
+    }
+    providers.push(provider);
   }
   if (providers.length === 0) {
     providers.push(...createDefaultProviders(legacyKey));

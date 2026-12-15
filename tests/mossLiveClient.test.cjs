@@ -801,3 +801,66 @@ for (const [protocol, initial] of [['MOSS', config], ['OpenAI', openAIConfig]]) 
     assert.ok(updates[1].session.instructions.endsWith('edited during handshake'));
   });
 }
+
+function memoryConfig() {
+  const cfg = require('../shared/config.ts').createDefaultConfig(config.apiKey);
+  const provider = cfg.providers[0];
+  provider.mossMemory = { enabled: true, userId: crypto.randomUUID(), baseUrl: provider.baseUrl };
+  return cfg;
+}
+
+test('MOSS pairs a stable user with user-scoped attach until the next connection opts out', async (t) => {
+  const env = unconnected(t);
+  const cfg = memoryConfig();
+  const memory = cfg.providers[0].mossMemory;
+  for (const id of ['first', 'second']) {
+    await env.client.connect(cfg);
+    assert.equal(env.calls.connect.user, memory.userId);
+    env.client.updateSessionLive(config); // A settings edit during the handshake must not split the pair.
+    env.emit('Open');
+    assert.deepEqual(env.json.at(-1), { action: 'attach_session', session_id: null, memory_scope: 'user' });
+    receive(env, 'session_attached', { session_id: id, memory_scope: 'user' });
+    receive(env, 'session.updated');
+    await settle();
+    assert.match(env.observed.onConnectionChange.at(-1)[1], /长期记忆已启用/);
+    assert.ok(env.json.filter(m => m.action === 'session.update').every(m => !JSON.stringify(m).includes(memory.userId)));
+    await env.client.disconnect();
+  }
+  memory.enabled = false;
+  await env.client.connect(cfg);
+  env.client.updateSessionLive(memoryConfig());
+  env.emit('Open');
+  assert.equal(Object.hasOwn(env.calls.connect, 'user'), false);
+  assert.deepEqual(env.json.at(-1), { action: 'attach_session', session_id: null });
+  receive(env, 'session_attached', { session_id: 'third', memory_scope: 'session' });
+  receive(env, 'session.updated');
+  assert.doesNotMatch(env.observed.onConnectionChange.at(-1)[1], /长期记忆/);
+});
+
+test('missing or downgraded memory scope keeps voice available without claiming recall', async (t) => {
+  const env = unconnected(t);
+  for (const scope of [undefined, 'session']) {
+    await env.client.connect(memoryConfig());
+    env.emit('Open');
+    receive(env, 'session_attached', { session_id: 'fallback', memory_scope: scope });
+    receive(env, 'session.paused');
+    receive(env, 'session.updated');
+    await settle();
+    assert.match(env.observed.onConnectionChange.at(-1)[1], /未确认长期记忆/);
+    receive(env, 'session.resumed');
+    assert.equal(env.client.getState(), 'connected');
+    assert.match(env.observed.onConnectionChange.at(-1)[1], /未确认长期记忆/);
+    await env.client.disconnect();
+  }
+  assert.equal(env.micRequests.length, 2);
+});
+
+test('rejected memory configuration stops the attempt before opening the microphone', async (t) => {
+  const env = unconnected(t);
+  await env.client.connect(memoryConfig());
+  env.emit('Open');
+  receive(env, 'error', { error: { code: 'invalid_memory_scope', message: 'unsupported' } });
+  assert.equal(env.client.getState(), 'error');
+  assert.match(env.observed.onError.at(-1)[0], /关闭长期记忆/);
+  assert.equal(env.micRequests.length, 0);
+});

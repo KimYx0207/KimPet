@@ -126,3 +126,15 @@ for (const protocol of ['moss-live', 'openai-realtime']) {
     f.proxy.forceClose();
   });
 }
+
+test('MOSS sends the memory ID in the WebSocket URL and leaves the scope to attach_session', () => {
+  const f = fixture();
+  const user = crypto.randomUUID();
+  f.proxy.connect({ apiKey: 'fake-moss', protocol: 'moss-live', user, baseUrl: 'https://example.test/realtime?route=one' });
+  const url = new URL(f.Socket.instances[0].url);
+  assert.equal(url.protocol, 'wss:');
+  assert.equal(url.searchParams.get('route'), 'one');
+  assert.deepEqual(url.searchParams.getAll('user'), [user]);
+  assert.equal(url.searchParams.has('memory_scope'), false);
+  f.proxy.forceClose();
+});

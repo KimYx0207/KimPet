@@ -51,6 +51,11 @@ export interface ApiProviderProfile {
   baseUrl: string;
   apiKey: string;
   model: string;
+  mossMemory?: {
+    enabled: boolean;
+    userId: string;
+    baseUrl: string;
+  };
 }
 
 export interface StoredConfig {

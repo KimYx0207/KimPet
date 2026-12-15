@@ -132,7 +132,7 @@ async function scenario(name, run) {
   await run();
   assertNoErrors();
   passed.push(name);
-  console.log(`[UI smoke ${passed.length}/10] PASS ${name}`);
+  console.log(`[UI smoke ${passed.length}/11] PASS ${name}`);
 }
 
 async function checkImageDecoders(validateAvatarImage) {
@@ -352,10 +352,25 @@ async function run() {
     assert.equal(mock.config.providers[0].name, 'MOSS UI smoke');
   });
 
+  await scenario('MOSS memory is opt-in and keeps its local identity when turned off', async () => {
+    assert.equal(await evaluate(() => document.querySelector('#moss-memory').checked), false);
+    await click('#moss-memory');
+    await click('.action-bar-row .btn-secondary');
+    await saved();
+    const memory = mock.config.providers[0].mossMemory;
+    assert.equal(memory.enabled, true);
+    assert.ok(memory.userId);
+    await click('#moss-memory');
+    await click('.action-bar-row .btn-secondary');
+    await saved();
+    assert.deepEqual(mock.config.providers[0].mossMemory, { ...memory, enabled: false });
+  });
+
   await scenario('native Enter selects a provider button and updates its pressed state', async () => {
     await focus('.provider-pill:nth-child(2) .provider-select-btn');
     await press('Enter');
     await until('OpenAI selected', () => evaluate(() => document.querySelector('#provider-protocol')?.value === 'openai-realtime'));
+    assert.equal(await evaluate(() => document.querySelector('#moss-memory') === null), true);
     await saved();
     assert.equal(await evaluate(() => document.querySelector('.provider-pill:nth-child(2) .provider-select-btn').getAttribute('aria-pressed')), 'true');
     await click('.provider-pill:first-child .provider-select-btn');
@@ -455,7 +470,7 @@ async function run() {
     assert.equal(await evaluate(() => Boolean(document.querySelector('#quick-expressions'))), false);
   });
 
-  assert.equal(passed.length, 10);
+  assert.equal(passed.length, 11);
   console.log(JSON.stringify({ engine: `Electron ${process.versions.electron} / Chromium ${process.versions.chrome}`, scope: 'built React DOM with in-memory mock IPC; no devices or remote AI service', imageDecoding, passed, rendererErrors: errors }, null, 2));
 }
 

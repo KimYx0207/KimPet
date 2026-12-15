@@ -24,7 +24,7 @@ import type {
   VoiceInfo,
 } from '../types/electron';
 import { BUILTIN_VOICES, PET_THEMES } from '../config/presets';
-import { getActiveProvider } from '../../shared/config';
+import { getActiveProvider, mossMemoryIssue } from '../../shared/config';
 import { PROVIDER_DEFINITIONS } from '../../shared/providers';
 import { useSettingsDraft } from '../application/useSettingsDraft';
 import { useAppUpdates } from '../application/useAppUpdates';
@@ -129,6 +129,9 @@ export const SettingsWindowApp: React.FC = () => {
   const providers = config.providers;
   const activeProvider = getActiveProvider(config);
   const capabilities = PROVIDER_DEFINITIONS[activeProvider.protocol];
+  const memoryUrl = activeProvider.baseUrl.trim();
+  const memoryIssue = activeProvider.protocol === 'moss-live' ? mossMemoryIssue(memoryUrl) : '';
+  const memory = activeProvider.mossMemory?.baseUrl === memoryUrl ? activeProvider.mossMemory : undefined;
   const [connStatus, setConnStatus] = useState<{ state: ConnectionState; detail?: string }>({
     state: 'disconnected',
     detail: '未连接',
@@ -630,6 +633,43 @@ export const SettingsWindowApp: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {activeProvider.protocol === 'moss-live' && (
+                <div className="field">
+                  <div className="field-label-row">
+                    <label className="checkbox-label">
+                      <input
+                        id="moss-memory"
+                        type="checkbox"
+                        aria-describedby="moss-memory-hint"
+                        disabled={!!memoryIssue}
+                        checked={memory?.enabled ?? false}
+                        onChange={(e) => updateActiveProviderLocal({
+                          mossMemory: {
+                            enabled: e.target.checked,
+                            userId: memory?.userId ?? crypto.randomUUID(),
+                            baseUrl: memoryUrl,
+                          },
+                        })}
+                      />
+                      MOSS 长期记忆
+                    </label>
+                    {memory && (
+                      <button type="button" className="link-btn" onClick={() => {
+                        if (window.confirm('重置后将无法通过此配置找回旧记忆，云端数据仍会保留。确认更换记忆身份？')) {
+                          updateActiveProviderLocal({ mossMemory: { ...memory, userId: crypto.randomUUID() } });
+                        }
+                      }}>重置记忆身份</button>
+                    )}
+                  </div>
+                  <span className="field-hint" id="moss-memory-hint">
+                    {memoryIssue || '开启后会向此接口发送本机随机 ID，服务端可跨会话记住偏好。关闭不会删除云端记忆。保存后下次连接生效。'}
+                  </span>
+                  {activeProvider.mossMemory && !memory && (
+                    <span className="field-hint">保存新地址会移除原地址的记忆身份。要保留它，请另加接口。</span>
+                  )}
+                </div>
+              )}
 
               <div className="action-bar-row">
                 <button className="btn-secondary" onClick={handleExplicitSave} disabled={settings.saving}>

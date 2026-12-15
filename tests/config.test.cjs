@@ -79,3 +79,28 @@ test('saving an invalid patch retains a usable normalized config without unknown
   assert.equal(Object.hasOwn(cfg, 'unexpected'), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(f.file, 'utf8')), cfg);
 });
+
+test('MOSS memory is opt-in, survives a reload and stays bound to the saved endpoint', (t) => {
+  const f = fixture(t, { apiKey: 'legacy-test-key' });
+  const { providers } = f.loadConfig();
+  const provider = providers[0];
+  assert.equal(provider.mossMemory, undefined);
+  const memory = { enabled: true, userId: crypto.randomUUID(), baseUrl: provider.baseUrl };
+  provider.mossMemory = memory;
+  f.saveConfig({ providers });
+  assert.deepEqual(f.loadConfig().providers[0].mossMemory, memory);
+  f.saveConfig({ showSubtitles: false });
+  assert.deepEqual(f.loadConfig().providers[0].mossMemory, memory);
+  for (const patch of [
+    { protocol: 'openai-realtime' }, { protocol: 'custom-ws' }, { baseUrl: 'wss://another.test' },
+    { mossMemory: { ...memory, userId: 'untrusted' } },
+    ...['ws://plain.test', 'wss://example.test?user=other', 'invalid'].map(baseUrl => ({
+      baseUrl, mossMemory: { ...memory, baseUrl },
+    })),
+  ]) {
+    const saved = f.saveConfig({ providers: [{ ...provider, ...patch }] });
+    assert.equal(saved.providers[0].mossMemory, undefined);
+  }
+  const malformed = { ...memory, enabled: 'true' };
+  assert.equal(f.saveConfig({ providers: [{ ...provider, mossMemory: malformed }] }).providers[0].mossMemory.enabled, false);
+});

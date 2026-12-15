@@ -123,6 +123,14 @@ After `npm ci`, you can also use the launchers: double-click `启动毛球.bat` 
    - **Custom WebSocket**: Protocol `Custom WebSocket`, a URL compatible with MOSS-Live messages, and your key. This option does not automatically adapt arbitrary WebSocket services.
 3. Click the shortcut next to `API Key` to jump straight to the provider console, paste your key, and click **Save & Connect Now**.
 
+### MOSS long-term memory
+
+In **Settings → API & Connection**, select MOSS-Live, check **MOSS 长期记忆**, save and reconnect. **长期记忆已启用** means the server confirmed user-scoped memory. **接口未确认长期记忆** means voice is available but the service or relay did not confirm [user-scoped memory](https://platform.moss.cn/docs/reference/moss-live).
+
+- Memory is off by default. Each opted-in profile saves a random ID locally and sends it to the selected service or relay. Use a trusted `wss://` or `https://` address without a `user` query parameter.
+- Sessions with the same ID and MOSS tenant can share memories. The service decides what to recall. KimPet keeps no local transcript archive and cannot recover earlier chats.
+- Turning memory off stops sending the ID on the next connection. Turning it back on reuses the ID. **重置记忆身份** switches to a new ID after saving and reconnecting. Neither action deletes cloud data. Add a separate profile to keep the original identity when changing endpoints or protocols.
+
 ---
 
 ## Desktop Interactions
